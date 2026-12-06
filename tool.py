@@ -70,6 +70,23 @@ DL_OUTCOME_DAYS = (30, 60, 90)  # Dauerläufer-Bilanz: Ergebnis nach 30/60/90 Ta
 DL_LOG_KEEP = 200               # gemerkte Dauerläufer 200 Tage aufheben
 WEEKLY_MIN = 5.0                # Wochen-Schnappschuss: Karten mit einem Preis ab 5 (USD oder EUR)
 WEEKLY_KEEP_DAYS = 800          # Wochen-Schnappschüsse gut 2 Jahre aufheben
+# Reprint-Lücke (langfristige Kandidaten, 1–2 Jahre halten): Staple wurde günstig nachgedruckt
+RG_MAX_AGE_DAYS = 365           # neuester Druck höchstens 12 Monate alt
+RG_TYPES = {"masters", "commander", "masterpiece"}   # Masters-Set, Commander-Deck (Precon), Bonusblatt
+RG_SKIP_TYPES = {"promo", "funny", "memorabilia", "token", "alchemy", "minigame", "treasure_chest",
+                 "box", "vanguard", "planechase", "archenemy"}   # zählen weder als neuer noch als alter Druck
+RG_SKIP_SETS = {"plst"}         # "The List" (Scryfall führt sie als Masters) – kein echter Nachdruck
+RG_SPECIAL_FX = {"showcase", "extendedart", "etched", "inverted", "shatteredglass", "fullart"}
+RG_MIN_EUR = 5.0                # neuer Druck kostet mind. 5 EUR
+RG_MAX_GAP = 0.70               # neuer Druck höchstens 70 % der älteren Drucke (Mittelwert/Median)
+RG_TARGET = 0.70                # Zielpreis = 70 % der älteren Drucke
+RG_MIN_PROFIT = 3.0             # geschätzter Gewinn (ohne Versand) mind. 3 EUR
+RG_RANK = 5000                  # EDHREC-Rang höchstens 5.000 ...
+RG_RANK_SAFE = 1000             # ... ab 1.000 Abzeichen "weniger gespielt"
+RG_RECENT_DAYS = 730            # Nachdruck in den 2 Jahren davor -> Abzeichen "schon öfter nachgedruckt"
+RG_COLLECTOR_GAP = 0.25         # Lücke riesig (neu unter 25 %) -> alte Drucke sind wohl Sammlerware
+RG_OUTCOME_DAYS = (182, 365, 730)   # Bilanz nach 6 / 12 / 24 Monaten
+RG_LOG_KEEP = 800               # gemerkte Karten gut 2 Jahre aufheben
 MJ = "https://mtgjson.com/api/v5/"
 STORE = "store"                 # wird im Branch "daten" aufbewahrt
 SITE = "site"                   # wird als Webseite veröffentlicht
@@ -196,14 +213,14 @@ def cm_sales(g, foil, has_foil_us):
     return vals if any(vals) else None
 
 
-def mj_series(cards, today):
+def mj_series(cards, today, keep=()):
     """MTGJSON-Preise der letzten ~90 Tage, nur für Dauerläufer: {scryfall_id: {"c","cf","u","uf": {datum: preis}}}
     c/cf = Cardmarket-Trend (EUR) normal/Foil, u/uf = TCGplayer (USD). Fehler -> {} (Tab bleibt dann leer)."""
     import csv, io, lzma
     if os.environ.get("MJ_FILE"):   # nur zum Testen: fertige Datei statt Download
         rows = load(os.environ["MJ_FILE"], {})
-        return {sid: row for sid, row in rows.items() if sid in cards
-                and any(steady_riser(row[k], today) for k in ("c", "cf") if k in row)}
+        return {sid: row for sid, row in rows.items() if sid in cards and (sid in keep
+                or any(steady_riser(row[k], today) for k in ("c", "cf") if k in row))}
     try:
         r = requests.get(MJ + "csv/cardIdentifiers.csv.gz", headers=UA, timeout=300)
         r.raise_for_status()
@@ -229,8 +246,8 @@ def mj_series(cards, today):
                        for k, s in (("c", cm.get("normal")), ("cf", cm.get("foil")),
                                     ("u", tc.get("normal")), ("uf", tc.get("foil"))) if s}
                 n += 1
-                if any(steady_riser(row[k], today) for k in ("c", "cf") if k in row):
-                    out[sid] = row   # nur Treffer aufheben (sonst zu viel Speicher)
+                if sid in keep or any(steady_riser(row[k], today) for k in ("c", "cf") if k in row):
+                    out[sid] = row   # nur Treffer (und Reprint-Lücke-Karten) aufheben, sonst zu viel Speicher
         print(f"MTGJSON: {n} Karten mit Preisverlauf, {len(out)} Dauerläufer-Karten")
         return out
     except Exception as ex:
@@ -302,7 +319,7 @@ def iter_cards(path):
 
 
 def parse(path):
-    cards, snap, by_oracle = {}, {}, {}
+    cards, snap, by_oracle, meta = {}, {}, {}, {}
     if True:
         for c in iter_cards(path):
             rl = bool(c.get("reserved"))
@@ -326,7 +343,11 @@ def parse(path):
                 "cmid": c.get("cardmarket_id"),
             }
             by_oracle.setdefault(oid, []).append(c["id"])
-    return cards, snap, by_oracle
+            # für die Reprint-Lücke: Set-Kürzel, Set-Art, Sonderversion (Promo, randlos, Showcase …)
+            special = bool(c.get("promo") or c.get("border_color") == "borderless" or c.get("full_art")
+                           or c.get("variation") or RG_SPECIAL_FX & set(c.get("frame_effects") or []))
+            meta[c["id"]] = (c.get("set"), c.get("set_type"), special)
+    return cards, snap, by_oracle, meta
 
 
 # ------------------------- YouTube -------------------------
@@ -503,11 +524,100 @@ def median(vals):
     return vals[m] if len(vals) % 2 else (vals[m - 1] + vals[m]) / 2
 
 
+def reprint_gap(cards, snap, meta, by_oracle, guide, today):
+    """Langfristige Kandidaten: Commander-Staple wurde in den letzten 12 Monaten günstig nachgedruckt
+    (Masters, Commander-Deck oder Bonusblatt), der neue Druck kostet deutlich weniger als die älteren."""
+    t = dt.date.fromisoformat(today)
+    out = []
+    for oid, ids in by_oracle.items():
+        prints = [i for i in ids if meta[i][1] not in RG_SKIP_TYPES and meta[i][0] not in RG_SKIP_SETS
+                  and cards[i]["rd"] and cards[i]["rd"] <= today]
+        if not prints:
+            continue
+        newest_rd = max(cards[i]["rd"] for i in prints)
+        age = (t - dt.date.fromisoformat(newest_rd)).days
+        if age > RG_MAX_AGE_DAYS:
+            continue
+        newest = [i for i in prints if cards[i]["rd"] == newest_rd]
+        nset, ntype = meta[newest[0]][0], meta[newest[0]][1]
+        if ntype not in RG_TYPES:
+            continue
+        cands = [i for i in newest if meta[i][0] == nset and snap[i][2]]
+        normal = [i for i in cands if not meta[i][2]] or cands
+        if not normal:
+            continue
+        nid = min(normal, key=lambda i: snap[i][2])     # günstigste normale Version des neuen Drucks
+        new = snap[nid][2]
+        rank = min((snap[i][4] for i in ids if snap[i][4]), default=None)
+        if new < RG_MIN_EUR or not rank or rank >= RG_RANK:
+            continue
+        per_set = {}
+        for i in prints:
+            st = meta[i][0]
+            if cards[i]["rd"] < newest_rd and st != nset and not meta[i][2] and snap[i][2]:
+                per_set[st] = min(per_set.get(st, 1e9), snap[i][2])
+        if not per_set:
+            continue
+        old = median(list(per_set.values()))
+        gap = new / old
+        target = round(old * RG_TARGET, 2)
+        profit = round(target * (1 - CM_FEE) - new * (1 + BUY_MARKUP), 2)
+        if gap > RG_MAX_GAP or profit < RG_MIN_PROFIT:
+            continue
+        cut = (dt.date.fromisoformat(newest_rd) - dt.timedelta(days=RG_RECENT_DAYS)).isoformat()
+        recent = sorted({meta[i][0].upper() for i in prints if cut <= cards[i]["rd"] < newest_rd and meta[i][0] != nset})
+        c = cards[nid]
+        e = {k: c.get(k) for k in ("n", "s", "r", "o", "sf", "rl", "ed", "img", "rd", "cm")}
+        e.update({"id": nid, "f": False, "eur": new, "u": snap[nid][0], "rk": rank, "set": nset.upper(), "st": ntype,
+                  "m": round(age / 30.44, 1), "ol": round(old, 2), "gap": round(gap, 3), "ch": round(old / new - 1, 3),
+                  "tg": target, "p": profit,
+                  "olds": [[k.upper(), v] for k, v in sorted(per_set.items(), key=lambda kv: kv[1])][:6]})
+        fl = []
+        if ntype == "commander":
+            fl.append("pc")      # Precon-Nachdruck: ungetestet, Tief kommt oft später
+        if rank >= RG_RANK_SAFE:
+            fl.append("lr")      # weniger gespielt
+        if recent:
+            fl.append("rp")      # schon öfter nachgedruckt
+            e["rr"] = recent
+        if gap < RG_COLLECTOR_GAP:
+            fl.append("co")      # alte Drucke wohl Sammlerware -> Ziel/Gewinn wären unrealistisch, nicht anzeigen
+            e["tg"] = e["p"] = None
+        e["fl"] = fl
+        e["safe"] = 0 if {"lr", "rp", "co"} & set(fl) else 1
+        sales = cm_sales(guide.get(c.get("cmid")), False, True)
+        if sales:
+            e["cs"] = sales
+        if no_sales(guide.get(c.get("cmid")), False):
+            e["ns"] = 1
+        out.append(e)
+    out.sort(key=lambda e: -(e["p"] if e["p"] is not None else -1e9))
+    return out
+
+
+def rg_trend(row, today):
+    """Preisrichtung des neuen Drucks aus dem MTGJSON-Verlauf (Cardmarket-Trend)."""
+    if not row:
+        return "nd", []
+    t = dt.date.fromisoformat(today)
+    day = lambda n: (t - dt.timedelta(days=n)).isoformat()
+    now = row[max(row)]
+    weeks = [w for w in (value_at(row, day(n)) for n in range(91, -1, -7)) if w]
+    if min(row) > day(28):
+        return "neu", weeks        # weniger als ~4 Wochen Verlauf
+    p30 = value_at(row, day(30)) or row[min(row)]
+    if now < p30 * 0.95:
+        return "fall", weeks
+    if now > p30 * 1.05:
+        return "up", weeks
+    return "flat", weeks
+
+
 def main():
     today = os.environ.get("TODAY") or dt.date.today().isoformat()
     fx = get_fx()
     path = os.environ.get("BULK_FILE") or download_bulk()
-    cards, snap, by_oracle = parse(path)
+    cards, snap, by_oracle, meta = parse(path)
     print(f"{len(snap)} Karten eingelesen, Kurs 1 USD = {fx} EUR")
 
     guide = cm_guide()
@@ -848,8 +958,50 @@ def main():
     print(f"CM-Spikes heute: {len(cm_today)}, 7 Tage: {len(cm_week)}, Verlauf: {len(cmlog)}")
 
     # ---------------- Dauerläufer: CM-Preis steigt stetig über ~90 Tage ----------------
+    # ---------------- Reprint-Lücke (langfristige Kandidaten) ----------------
+    rg = reprint_gap(cards, snap, meta, by_oracle, guide, today)
+    print(f"Reprint-Lücke: {len(rg)} Karten ({sum(e['safe'] for e in rg)} ohne Unsicherheits-Abzeichen)")
+
     dl = []
-    mj = mj_series(cards, today)
+    mj = mj_series(cards, today, keep={e["id"] for e in rg})
+    for e in rg:
+        e["tr"], e["w"] = rg_trend((mj.get(e["id"]) or {}).get("c") or {}, today)
+        e["l"] = {"fall": "r", "flat": "g", "up": "g"}.get(e["tr"], "y")
+
+    # Bilanz Reprint-Lücke: jede Karte beim ersten Auftauchen merken, nach 6/12/24 Monaten prüfen
+    rglog = load(f"{STORE}/rglog.json", [])
+    known = {x["o"] for x in rglog if (tday - dt.date.fromisoformat(x["d"])).days <= max(RG_OUTCOME_DAYS)}
+    for e in rg:
+        if e["o"] not in known:
+            rglog.append({"o": e["o"], "id": e["id"], "n": e["n"], "set": e["set"], "d": today, "p": e["eur"],
+                          "ol": e["ol"], "gap": e["gap"], "rk": e["rk"], "fl": e["fl"], "safe": e["safe"]})
+    for x in rglog:
+        age = (tday - dt.date.fromisoformat(x["d"])).days
+        s = snap.get(x["id"])
+        for n in RG_OUTCOME_DAYS:
+            if age >= n and f"x{n}" not in x and s:
+                g = guide.get((cards.get(x["id"]) or {}).get("cmid"))
+                x[f"x{n}"] = [s[2], num(g.get("avg7")) if g else None]   # [CM-Trend, CM-Verkäufe Ø 7 Tage]
+    rglog = [x for x in rglog if (tday - dt.date.fromisoformat(x["d"])).days <= RG_LOG_KEEP]
+    rg_res = {}
+    for n in RG_OUTCOME_DAYS:
+        rows = []
+        for label, cond in (("Alle", lambda x: True), ("ohne Abzeichen", lambda x: x["safe"]),
+                            ("mit Abzeichen", lambda x: not x["safe"]), ("Precon", lambda x: "pc" in x["fl"]),
+                            ("Masters/Bonusblatt", lambda x: "pc" not in x["fl"])):
+            rs = []
+            for x in rglog:
+                r = x.get(f"x{n}")
+                if cond(x) and r and r[0] and x.get("p"):
+                    sell = r[1] or r[0]
+                    rs.append((r[0] / x["p"] - 1, sell * (1 - CM_FEE) - x["p"] * (1 + BUY_MARKUP)))
+            if rs:
+                rows.append({"g": label, "n": len(rs), "ch": round(median([r[0] for r in rs]), 3),
+                             "up": round(sum(r[0] > 0 for r in rs) / len(rs), 3),
+                             "pm": round(median([r[1] for r in rs]), 2),
+                             "win": round(sum(r[1] > 0 for r in rs) / len(rs), 3)})
+        rg_res[n] = rows
+    save(f"{STORE}/rglog.json", rglog)
     for cid, row in mj.items():
         c = cards[cid]
         for foil, ck, uk in ((False, "c", "u"), (True, "cf", "uf")):
@@ -981,6 +1133,9 @@ def main():
         "cmlog": cmlog, "cmweek": cm_week,
         "rl_avg": rl_avg, "res": res,
         "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "hype": hype, "ytl": ytl, "yt_info": yt_info,
+        "rg": rg, "rg_res": rg_res, "rg_logged": len(rglog), "rg_from": min((x["d"] for x in rglog), default=None),
+        "rg_set": {"max_age": RG_MAX_AGE_DAYS, "min_eur": RG_MIN_EUR, "max_gap": RG_MAX_GAP, "target": RG_TARGET,
+                   "min_profit": RG_MIN_PROFIT, "rank": RG_RANK, "rank_safe": RG_RANK_SAFE},
     })
     print(f"Spikes heute: {len(today_spikes)}, 7 Tage: {len(week)}, Kandidaten: {len(cand)}, "
           f"Hype: {len(hype)}, YouTube: {len(ytl)}")

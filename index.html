@@ -113,6 +113,10 @@ const HYPELIGHT = {g: "Legitim: US-Preis zieht mit", y: "Früh: Aufmerksamkeit s
 
 const DLLIGHT = {g: "US steigt im gleichen Zeitraum auch (ab +10 %)", y: "US ruhig oder kein US-Preis", r: "US fällt im gleichen Zeitraum (−10 % oder mehr)"};
 let DL = null, dlUS = store.get("dlUS", "all");
+let candView = store.get("candView", "short"), rgSafe = store.get("rgSafe", "all");
+const RGLIGHT = {g: "Preis des neuen Drucks ist stabil oder steigt wieder", y: "Noch zu neu für eine Richtung (unter 4 Wochen Verlauf)", r: "Preis fällt noch – nicht alles auf einmal kaufen"};
+const RGTR = {fall: "fällt noch (−5 % oder mehr in 30 Tagen)", flat: "stabil (±5 % in 30 Tagen)", up: "steigt wieder (+5 % oder mehr in 30 Tagen)", neu: "noch zu neu (unter 4 Wochen Verlauf)", nd: "kein Verlauf"};
+const RGTYPE = {masters: "Masters-Set", commander: "Commander-Deck", masterpiece: "Bonusblatt"};
 const CMLIGHT = {g: "Legitim: US zieht mit oder auf YouTube erwähnt", y: "Unklar: US steigt nur leicht oder kein US-Preis", r: "Nur Cardmarket: US ruhig, kein Hype (oft Ausreißer/Einzelangebot)"};
 let D = null, PRICES = null, tab = "spikes", spikeView = "log", hypeView = "edh", cmView = "log";
 let stF = store.get("stF", "all"), rlF = store.get("rlF", "all"), rarF = store.get("rarF", "all"), foilF = store.get("foilF", "all");
@@ -176,7 +180,7 @@ function hitsNote() {
   if (!q || !D) return "";
   const cnt = arr => new Set((arr || []).filter(match).map(e => front(e.n))).size;
   const t = [["Spikes", [...(D.log || []), ...(D.week || [])]], ["CM-Spikes", [...(D.cmlog || []), ...(D.cmweek || [])]],
-             ["Hype", [...(D.hype || []), ...(D.ytl || [])]], ["Kandidaten", D.cand], ...(DL ? [["Dauerläufer", DL.items]] : [])];
+             ["Hype", [...(D.hype || []), ...(D.ytl || [])]], ["Kandidaten", D.cand], ["Reprint-Lücke", D.rg], ...(DL ? [["Dauerläufer", DL.items]] : [])];
   return `<div class="note">Treffer für „${esc(q)}“: ${t.map(([l, a]) => `${l} <b>${cnt(a)}</b>`).join(" · ")}</div>`;
 }
 function filterBar(cm) {
@@ -205,6 +209,7 @@ function buildSignals() {
   const cm = [...(D.cmlog || []).filter(e => e.d >= cut), ...(D.cmweek || [])];
   add(us, "US-Spike"); add(cm, "CM-Spike");   // EDHREC-Hype zählt nicht mehr als Signal
   add([...(D.ytl || []), ...[...us, ...cm, ...(D.hype || [])].filter(e => e.yt)], "YouTube");
+  add(D.rg, "Reprint-Lücke");
 }
 // Steht die Karte (irgendeine Version) schon auf der Watchlist oder in den Käufen?
 function ownTags(e) {
@@ -276,10 +281,22 @@ function ytLink(name) { return "https://www.youtube.com/results?search_query=" +
 function redditLink(name) { return "https://www.reddit.com/r/mtgfinance/search/?q=" + encodeURIComponent(name); }
 
 function cardHTML(e, opt = {}) {
-  const lights = opt.dl ? DLLIGHT : opt.cm ? CMLIGHT : opt.hype ? HYPELIGHT : LIGHT;
+  const lights = opt.rg ? RGLIGHT : opt.dl ? DLLIGHT : opt.cm ? CMLIGHT : opt.hype ? HYPELIGHT : LIGHT;
   const starOn = watch[e.id] ? " on" : "";
   let lines = "";
-  if (opt.dl) {
+  if (opt.rg) {
+    lines += `<div class="row">Neuer Druck <b>${esc(e.set)}</b> (${RGTYPE[e.st] || esc(e.st)}) <b>${eur(e.eur)}</b> · ältere Drucke im Mittel <b>${eur(e.ol)}</b> · Lücke <b>${Math.round((1 - e.gap) * 100)} %</b></div>`;
+    lines += `<div class="row meta">Ältere Drucke: ${(e.olds || []).map(([k, v]) => `${esc(k)} ${eur(v)}`).join(" · ")}</div>`;
+    if (e.p != null) lines += `<div class="row">Ziel (${Math.round((D.rg_set?.target ?? 0.7) * 100)} % der alten Drucke) ${eur(e.tg)} · Gewinn-Schätzung <b class="${e.p >= 0 ? "up" : "down"}">${eur(e.p)}</b> <span class="meta">(ohne Versand)</span></div>`;
+    lines += `<div class="row meta">Seit ${String(e.m).replace(".", ",")} Monaten draußen · EDHREC-Platz ${e.rk} · Preis ${RGTR[e.tr] || "–"}</div>`;
+    lines += spark(e.w);
+    if (e.cs) lines += `<div class="row meta">CM-Verkäufe Ø: gestern ${eur(e.cs[0])} · 7 Tage ${eur(e.cs[1])} · 30 Tage ${eur(e.cs[2])}</div>`;
+    if ((e.fl || []).includes("pc")) lines += `<div class="row meta">🧪 Precon-Nachdruck: ungetestet. Bei früheren Precon-Nachdrucken kam der Tiefpunkt oft erst 4–10 Monate nach Release.</div>`;
+    if ((e.fl || []).includes("lr")) lines += `<div class="row meta">📉 Weniger gespielt (EDHREC-Platz ab ${(D.rg_set?.rank_safe ?? 1000).toLocaleString("de-DE")}) – Erholung unsicherer.</div>`;
+    if ((e.fl || []).includes("rp")) lines += `<div class="row meta">🔁 Schon öfter nachgedruckt: auch ${(e.rr || []).map(esc).join(", ")} in den 2 Jahren davor – weiterer Nachdruck wahrscheinlicher.</div>`;
+    if ((e.fl || []).includes("co")) lines += `<div class="row meta">🏛️ Alte Drucke sind wohl Sammlerware (sehr alte/seltene Ausgaben) – das Ziel ist unsicher, eher am neuen Druck orientieren.</div>`;
+    lines += `<div class="row meta">💡 In Etappen kaufen: Der Tiefpunkt kann bis etwa 1 Jahr nach Release kommen. Haltedauer eher 1–2 Jahre.</div>`;
+  } else if (opt.dl) {
     lines += `<div class="row">Cardmarket vor 90 Tagen ${eur(e.p90)} → heute <b>${eur(e.p0)}</b> ${pc(e.ch)}</div>`;
     lines += `<div class="row meta">vor 60 Tagen ${eur(e.p60)} · vor 30 Tagen ${eur(e.p30)} · größter Rücksetzer ${e.dd ? Math.round(e.dd * 100) + " %" : "keiner"}</div>`;
     lines += spark(e.w);
@@ -309,7 +326,7 @@ function cardHTML(e, opt = {}) {
   return `<div class="item">
     ${e.img ? `<img loading="lazy" src="${esc(e.img)}" alt="">` : ""}
     <div class="body">
-      <div class="top"><div class="name"><span class="dot l-${e.l}" title="${esc(lights[e.l])}"></span>${esc(e.n)}${e.rl ? '<span class="tag rl">RL</span>' : ""}${isStaple(e) ? `<span class="tag" title="Viel gespielt: Platz ${e.rk} auf EDHREC (Commander). Leichter weiterzuverkaufen – sagt aber nicht voraus, ob Cardmarket nachzieht.">Staple #${e.rk}</span>` : ""}${e.yt ? `<span class="tag ytt" title="In ${e.yt} YouTube-Video(s) der letzten 7 Tage erwähnt">▶ ${e.yt}</span>` : ""}${e.f ? '<span class="tag">Foil</span>' : ""}${opt.isNew ? '<span class="tag new">neu</span>' : ""}${(SIG[front(e.n)]?.size || 0) >= 2 ? `<span class="tag sig">${SIG[front(e.n)].size} Signale</span>` : ""}${ownTags(e)}${e.bo ? '<span class="tag warn">möglicher Buyout</span>' : ""}${e.lag && !opt.cm && !opt.hype ? '<span class="tag warn" title="US-Preis ist ein Vielfaches der Cardmarket-Verkäufe – Angebote prüfen">CM hinkt</span>' : ""}${e.ns ? '<span class="tag kg" title="Auf Cardmarket in den letzten 7 Tagen kein Verkauf">kaum gehandelt</span>' : ""}${!opt.cm && !opt.hype && !opt.ytl && !opt.dl && cmAbove(e) ? '<span class="tag warn" title="Cardmarket ist schon teurer als der neue US-Preis">CM schon teurer als US</span>' : ""}${e.cz && !opt.cm && !opt.hype ? '<span class="tag" title="Cardmarket-Verkäufe der letzten 7 Tage steigen schon">CM zieht nach</span>' : ""}${e.h ? `<span class="tag okt" title="US-Preis liegt seit dem Spike jeden Tag bei mind. ${Math.round((D.settings.hold_min ?? 0.8) * 100)} % des Spike-Preises">hält ${e.h} Tage</span>` : ""}${opt.conf && (e.rl || opt.cm) ? (e.ok === 1 ? '<span class="tag okt">bestätigt</span>' : e.ok === 0 ? '<span class="tag warn">nicht gehalten</span>' : '<span class="tag">unbestätigt</span>') : ""}</div>
+      <div class="top"><div class="name"><span class="dot l-${e.l}" title="${esc(lights[e.l])}"></span>${esc(e.n)}${e.rl ? '<span class="tag rl">RL</span>' : ""}${isStaple(e) ? `<span class="tag" title="Viel gespielt: Platz ${e.rk} auf EDHREC (Commander). Leichter weiterzuverkaufen – sagt aber nicht voraus, ob Cardmarket nachzieht.">Staple #${e.rk}</span>` : ""}${e.yt ? `<span class="tag ytt" title="In ${e.yt} YouTube-Video(s) der letzten 7 Tage erwähnt">▶ ${e.yt}</span>` : ""}${e.f ? '<span class="tag">Foil</span>' : ""}${opt.rg ? `<span class="tag">${esc(e.set)}</span>${(e.fl || []).includes("pc") ? '<span class="tag warn">Precon – ungetestet</span>' : ""}${(e.fl || []).includes("lr") ? '<span class="tag kg">weniger gespielt</span>' : ""}${(e.fl || []).includes("rp") ? '<span class="tag kg">schon öfter nachgedruckt</span>' : ""}${(e.fl || []).includes("co") ? '<span class="tag kg">Sammlerware</span>' : ""}` : ""}${opt.isNew ? '<span class="tag new">neu</span>' : ""}${(SIG[front(e.n)]?.size || 0) >= 2 ? `<span class="tag sig">${SIG[front(e.n)].size} Signale</span>` : ""}${ownTags(e)}${e.bo ? '<span class="tag warn">möglicher Buyout</span>' : ""}${e.lag && !opt.cm && !opt.hype ? '<span class="tag warn" title="US-Preis ist ein Vielfaches der Cardmarket-Verkäufe – Angebote prüfen">CM hinkt</span>' : ""}${e.ns ? '<span class="tag kg" title="Auf Cardmarket in den letzten 7 Tagen kein Verkauf">kaum gehandelt</span>' : ""}${!opt.cm && !opt.hype && !opt.ytl && !opt.dl && !opt.rg && cmAbove(e) ? '<span class="tag warn" title="Cardmarket ist schon teurer als der neue US-Preis">CM schon teurer als US</span>' : ""}${e.cz && !opt.cm && !opt.hype ? '<span class="tag" title="Cardmarket-Verkäufe der letzten 7 Tage steigen schon">CM zieht nach</span>' : ""}${e.h ? `<span class="tag okt" title="US-Preis liegt seit dem Spike jeden Tag bei mind. ${Math.round((D.settings.hold_min ?? 0.8) * 100)} % des Spike-Preises">hält ${e.h} Tage</span>` : ""}${opt.conf && (e.rl || opt.cm) ? (e.ok === 1 ? '<span class="tag okt">bestätigt</span>' : e.ok === 0 ? '<span class="tag warn">nicht gehalten</span>' : '<span class="tag">unbestätigt</span>') : ""}</div>
       <button class="star${starOn}" data-star="${esc(e.id)}" data-name="${esc(e.n)}" data-set="${esc(e.s)}">★</button></div>
       <div class="meta">${esc(e.s)} · ${RAR[e.r] || "Sonder"} · ${esc(e.bo ? (opt.cm ? "Möglicher Buyout: nur Cardmarket springt, US und Aufmerksamkeit bleiben ruhig" : "Möglicher Buyout: Preis steigt, aber weder Aufmerksamkeit noch Cardmarket ziehen mit") : e.h && e.l === "y" && !opt.cm && !opt.hype ? (e.sd ? `US-Preis hält seit ${e.h} Tagen (Spike am ${e.sd.split("-").reverse().join(".")}), Cardmarket noch nicht nachgezogen – Angebote prüfen` : `US-Preis hält seit ${e.h} Tagen`) : lights[e.l])}</div>
       ${(SIG[front(e.n)]?.size || 0) >= 2 ? `<div class="row meta">Signale: ${[...SIG[front(e.n)]].join(" · ")}</div>` : ""}
@@ -443,9 +460,38 @@ function renderHype() {
 
 function renderCand() {
   const s = D.settings;
-  return filterBar() + startHint() + `<div class="note">Kaufchancen: US-Preis steigt, Cardmarket hinkt hinterher, Ampel nicht rot (ein roter Spike zählt, wenn der US-Preis mind. ${s.hold_days ?? 3} Tage hält) und geschätzter Gewinn mind. ${eur(s.min_profit)}.
+  const sw = `<div class="seg"><button data-candv="short" class="${candView === "short" ? "on" : ""}">Kurzfristig</button><button data-candv="long" class="${candView === "long" ? "on" : ""}">Langfristig – Reprint-Lücke${D.rg ? ` (${D.rg.length})` : ""}</button></div>`;
+  if (candView === "long") return sw + renderRG();
+  return sw + filterBar() + startHint() + `<div class="note">Kaufchancen: US-Preis steigt, Cardmarket hinkt hinterher, Ampel nicht rot (ein roter Spike zählt, wenn der US-Preis mind. ${s.hold_days ?? 3} Tage hält) und geschätzter Gewinn mind. ${eur(s.min_profit)}.
     <details><summary>Wie wird geschätzt?</summary>Erwarteter Cardmarket-Preis = Cardmarket-Normalpreis (Ø der Verkäufe der letzten 30 Tage, sonst der Trend <b>vor</b> dem Spike) × US-Anstieg (steigt US um 30 %, rechnet das Tool mit +30 % auf den bisherigen EU-Preis). So zählt jede Karte mit ihrem eigenen EU/US-Abstand. Einkauf = Cardmarket-Trend + ${Math.round((s.markup ?? 0.15) * 100)} % (Englisch ab Excellent, Verkäuferland, Zoll). Vom erwarteten Preis gehen ${Math.round(s.fee * 100)} % Gebühr und der Versand beim Einkauf ab (${eur(ship().low)} unter ${eur(ship().limit)}, ${eur(ship().high)} ab ${eur(ship().limit)}), minus der Einkauf. Kaufst du mehrere Karten beim selben Verkäufer, teilt sich der Versand – dann ist die Rechnung vorsichtig.<br><b>Max. gesamt</b> = was du insgesamt (Karte + Versand, wie im Warenkorb) höchstens zahlen darfst, damit dir mind. ${eur(s.min_profit)} Gewinn bleiben. Bei mehreren Karten vom selben Verkäufer: die Werte zusammenzählen und mit dem Warenkorb vergleichen. Nur eine Schätzung – Grund des Spikes immer prüfen!</details></div>` + resultNote() +
     list(filt(D.cand), {buy: true, empty: "Heute keine Kandidaten."});
+}
+
+// Langfristige Kandidaten: günstiger Nachdruck eines Commander-Staples (Haltedauer 1–2 Jahre)
+function renderRG() {
+  if (!D.rg) return `<div class="empty">Die Reprint-Lücke erscheint mit dem nächsten täglichen Update.</div>`;
+  const s = D.rg_set || {};
+  const b = (v, l) => `<button data-rgsafe="${v}" class="${rgSafe === v ? "on" : ""}">${l}</button>`;
+  let items = filt(D.rg);
+  if (rgSafe === "safe") items = items.filter(e => e.safe);
+  return filterBar() + `<div class="seg f"><span>Weniger gespielt / öfter nachgedruckt / Sammlerware:</span>${b("all", "Anzeigen")}${b("safe", "Ausblenden")}</div>
+    <details class="note"><summary>Was zeigt dieser Bereich? (${D.rg.length} Karten, angezeigt ${items.length})</summary>Langfristige Kaufideen (Haltedauer eher 1–2 Jahre): Ein viel gespielter Commander-Staple wurde in den letzten ${Math.round((s.max_age ?? 365) / 30.4)} Monaten in einem <b>Masters-Set</b>, einem <b>Bonusblatt</b> oder einem <b>Commander-Deck</b> nachgedruckt, und der neue Druck kostet auf Cardmarket höchstens ${Math.round((s.max_gap ?? 0.7) * 100)} % der älteren Drucke. Solche Lücken haben sich früher oft wieder geschlossen (Auswertung von 18 Fällen: nach 18–24 Monaten 14 mit mind. +50 %). Normale Sets wie Modern Horizons zählen nicht – dort fielen die Preise oft weiter.<br>
+    Regeln: neuer Druck ab ${eur(s.min_eur ?? 5)}, EDHREC-Platz bis ${(s.rank ?? 5000).toLocaleString("de-DE")}, Gewinn-Schätzung mind. ${eur(s.min_profit ?? 3)}. Ältere Drucke = der günstigste normale Druck pro Set (ohne Promos, Secret Lair, Showcase, randlose Versionen und „The List“), davon der mittlere Wert.<br>
+    <b>Gewinn-Schätzung</b> = Ziel (${Math.round((s.target ?? 0.7) * 100)} % der alten Drucke) − ${Math.round(D.settings.fee * 100)} % Gebühr − Einkauf (Trend + ${Math.round((D.settings.markup ?? 0.15) * 100)} %). <b>Ohne Versand</b>, weil du solche Karten eher gesammelt bei großen Shops kaufst.<br>
+    Ampel: <span class="dot l-g"></span>Preis stabil oder steigt wieder · <span class="dot l-y"></span>noch zu neu · <span class="dot l-r"></span>fällt noch.<br>
+    Abzeichen mit Vorsicht: <b>Precon – ungetestet</b> (Nachdrucke aus Commander-Decks erholten sich früher deutlich seltener), <b>weniger gespielt</b>, <b>schon öfter nachgedruckt</b>, <b>Sammlerware</b>. Keine Garantie – die Kaufentscheidung liegt bei dir.</details>`
+    + rgResult() + list(items, {rg: true, buy: true, empty: "Keine Karten mit diesen Filtern."});
+}
+function rgResult() {
+  const r = D.rg_res || {}, labels = {182: "6 Monaten", 365: "12 Monaten", 730: "24 Monaten"};
+  const first = D.rg_from ? new Date(D.rg_from + "T12:00") : null;
+  const due = first ? new Date(first.getTime() + 182 * 864e5).toLocaleDateString("de-AT") : "–";
+  const tables = [182, 365, 730].filter(n => (r[n] || []).length).map(n => `<b>Nach ${labels[n]}</b><table class="res dlr">
+    <tr><td></td><td>n</td><td>CM</td><td>↑</td><td>Gewinn</td><td>✓</td></tr>
+    ${r[n].map(x => `<tr><td>${esc(x.g)}</td><td>${x.n}</td><td>${pc(x.ch)}</td><td>${Math.round(x.up * 100)} %</td><td><b class="${x.pm > 0 ? "up" : "down"}">${eur(x.pm)}</b></td><td>${Math.round(x.win * 100)} %</td></tr>`).join("")}</table>`).join("<br>");
+  return `<details class="note"><summary>📊 Bilanz: Lohnt sich das?</summary>Das Tool merkt sich jede Karte am ersten Tag in dieser Liste (bisher ${(D.rg_logged || 0).toLocaleString("de-DE")} seit ${first ? first.toLocaleDateString("de-AT") : "–"}) mit ihrem Preis und prüft nach 6, 12 und 24 Monaten, was daraus geworden ist – getrennt für Karten mit und ohne Unsicherheits-Abzeichen.<br>
+    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${Math.round(D.settings.fee * 100)} % Gebühr − Einkauf (Preis am Merk-Tag + ${Math.round((D.settings.markup ?? 0.15) * 100)} %), ohne Versand.<br>
+    ${tables ? `<span class="meta">n = Karten · CM = Preis-Änderung (Median) · ↑ = Anteil gestiegen · Gewinn = netto pro Karte (Median) · ✓ = Anteil mit Gewinn</span><br>` + tables : `<i>Erste Ergebnisse ab ca. ${due}.</i>`}</details>`;
 }
 
 // Ergebnis-Archiv: Was ist nach 7/14/30 Tagen wirklich passiert?
@@ -542,6 +588,8 @@ document.addEventListener("click", ev => {
   if (t.id === "theme") { const dark = document.documentElement.classList.toggle("dark"); store.set("theme", dark ? "dark" : "light"); t.textContent = dark ? "☀️" : "🌙"; return; }
   if (t.dataset.t) { tab = t.dataset.t; render(); return; }
   if (t.dataset.cv) { cmView = t.dataset.cv; render(); return; }
+  if (t.dataset.candv) { candView = t.dataset.candv; store.set("candView", candView); render(); return; }
+  if (t.dataset.rgsafe) { rgSafe = t.dataset.rgsafe; store.set("rgSafe", rgSafe); render(); return; }
   if (t.dataset.dlus) { dlUS = t.dataset.dlus; store.set("dlUS", dlUS); render(); return; }
   if (t.dataset.hv) { hypeView = t.dataset.hv; render(); return; }
   if (t.dataset.v) { spikeView = t.dataset.v; render(); return; }
@@ -564,8 +612,8 @@ document.addEventListener("click", ev => {
     else {
       const all = [...(D?.log || []), ...(D?.week || []), ...(D?.hype || []), ...(D?.cand || [])];
       const e = all.find(x => x.id === id), c = [...(D?.cmlog || []), ...(D?.cmweek || [])].find(x => x.id === id);
-      const dle = (DL?.items || []).find(x => x.id === id);
-      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: e ? e.new : c ? c.un : dle ? dle.u0 : null, since: new Date().toISOString().slice(0, 10)};
+      const dle = (DL?.items || []).find(x => x.id === id), rge = (D?.rg || []).find(x => x.id === id);
+      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: e ? e.new : c ? c.un : dle ? dle.u0 : rge ? rge.u : null, since: new Date().toISOString().slice(0, 10)};
       t.classList.add("on");
     }
     store.set("watch", watch); return;
