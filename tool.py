@@ -563,7 +563,8 @@ def reprint_gap(cards, snap, meta, by_oracle, guide, today):
         gap = new / old
         target = round(old * RG_TARGET, 2)
         rg_buy = new * (1 + BUY_MARKUP)
-        profit = round(target * (1 - CM_FEE) - PACK_EUR - ship_for(rg_buy) - rg_buy, 2)
+        profit = round(target * (1 - CM_FEE) - PACK_EUR - rg_buy, 2)        # als Beilage (Versand zahlt die Bestellung ohnehin)
+        profit_single = round(profit - ship_for(rg_buy), 2)                  # einzeln bestellt (voller Versand)
         if gap > RG_MAX_GAP or profit < RG_MIN_PROFIT:
             continue
         cut = (dt.date.fromisoformat(newest_rd) - dt.timedelta(days=RG_RECENT_DAYS)).isoformat()
@@ -572,7 +573,7 @@ def reprint_gap(cards, snap, meta, by_oracle, guide, today):
         e = {k: c.get(k) for k in ("n", "s", "r", "o", "sf", "rl", "ed", "img", "rd", "cm")}
         e.update({"id": nid, "f": False, "eur": new, "u": snap[nid][0], "rk": rank, "set": nset.upper(), "st": ntype,
                   "m": round(age / 30.44, 1), "ol": round(old, 2), "gap": round(gap, 3), "ch": round(old / new - 1, 3),
-                  "tg": target, "p": profit,
+                  "tg": target, "p": profit, "pe": profit_single,
                   "olds": [[k.upper(), v] for k, v in sorted(per_set.items(), key=lambda kv: kv[1])][:6]})
         fl = []
         if ntype == "commander":
@@ -584,7 +585,7 @@ def reprint_gap(cards, snap, meta, by_oracle, guide, today):
             e["rr"] = recent
         if gap < RG_COLLECTOR_GAP:
             fl.append("co")      # alte Drucke wohl Sammlerware -> Ziel/Gewinn wären unrealistisch, nicht anzeigen
-            e["tg"] = e["p"] = None
+            e["tg"] = e["p"] = e["pe"] = None
         e["fl"] = fl
         e["safe"] = 0 if {"lr", "rp", "co"} & set(fl) else 1
         sales = cm_sales(guide.get(c.get("cmid")), False, True)
@@ -996,8 +997,7 @@ def main():
                 r = x.get(f"x{n}")
                 if cond(x) and r and r[0] and x.get("p"):
                     sell = r[1] or r[0]
-                    rb = x["p"] * (1 + BUY_MARKUP)
-                    rs.append((r[0] / x["p"] - 1, sell * (1 - CM_FEE) - PACK_EUR - ship_for(rb) - rb))
+                    rs.append((r[0] / x["p"] - 1, sell * (1 - CM_FEE) - PACK_EUR - x["p"] * (1 + BUY_MARKUP)))   # als Beilage
             if rs:
                 rows.append({"g": label, "n": len(rs), "ch": round(median([r[0] for r in rs]), 3),
                              "up": round(sum(r[0] > 0 for r in rs) / len(rs), 3),
