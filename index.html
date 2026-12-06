@@ -113,12 +113,22 @@ const HYPELIGHT = {g: "Legitim: US-Preis zieht mit", y: "Früh: Aufmerksamkeit s
 
 const DLLIGHT = {g: "US steigt im gleichen Zeitraum auch (ab +10 %)", y: "US ruhig oder kein US-Preis", r: "US fällt im gleichen Zeitraum (−10 % oder mehr)"};
 let DL = null, dlUS = store.get("dlUS", "all");
-let candView = store.get("candView", "short"), rgSafe = store.get("rgSafe", "all");
+let candView = store.get("candView2", "top"), rgSafe = store.get("rgSafe", "all"), srOnly = store.get("srOnly", "all");
 const RGLIGHT = {g: "Preis des neuen Drucks ist stabil oder steigt wieder", y: "Noch zu neu für eine Richtung (unter 4 Wochen Verlauf)", r: "Preis fällt noch – nicht alles auf einmal kaufen"};
 const RGTR = {fall: "fällt noch (−5 % oder mehr in 30 Tagen)", flat: "stabil (±5 % in 30 Tagen)", up: "steigt wieder (+5 % oder mehr in 30 Tagen)", neu: "noch zu neu (unter 4 Wochen Verlauf)", nd: "kein Verlauf"};
 const RGTYPE = {masters: "Masters-Set", commander: "Commander-Deck", masterpiece: "Bonusblatt"};
+const SRLIGHT = {g: "US-Preis steigt seit dem Spoiler, Cardmarket noch nicht", y: "Seit dem Spoiler noch ruhig oder nur leicht gestiegen", r: "Schon stark gestiegen (ab +30 %) oder wird im neuen Set nachgedruckt"};
+const TNLIGHT = {g: "Legitim: auf YouTube erwähnt oder Cardmarket zieht mit", y: "Unklar / früh: noch keine Bestätigung", r: "Preis springt ohne Rückhalt"};
+const dmy = d => d ? String(d).split("-").reverse().join(".") : "–";
+// Nachzieh-Merkmale aus der Auswertung 06.12. (nur Anzeige, kein Filter)
+const caF = e => e.euch != null && e.euch > 0 && e.eur != null && e.eur >= 5;   // Cardmarket steigt am Spike-Tag schon mit
+const gnF = e => { const y = yearOf(e); return y >= 2020 && !e.f && !e.rl && !e.bo && e.new && e.eur && e.new / e.eur >= 1.5 && e.eur >= 5; };
+function statTxt(k) {   // gemessene Trefferquote eines Grundes aus den eigenen Bilanzen
+  const st = D?.top?.reasons?.[k]?.st;
+  return st && st.n ? `eigene Bilanz bisher: ${st.win} von ${st.n} mit Gewinn` : "";
+}
 const CMLIGHT = {g: "Legitim: US zieht mit oder auf YouTube erwähnt", y: "Unklar: US steigt nur leicht oder kein US-Preis", r: "Nur Cardmarket: US ruhig, kein Hype (oft Ausreißer/Einzelangebot)"};
-let D = null, PRICES = null, tab = "spikes", spikeView = "log", hypeView = "edh", cmView = "log";
+let D = null, PRICES = null, tab = "spikes", spikeView = "log", hypeView = store.get("hypeView", "spoiler"), cmView = "log";
 let stF = store.get("stF", "all"), rlF = store.get("rlF", "all"), rarF = store.get("rarF", "all"), foilF = store.get("foilF", "all");
 let sortM = store.get("sortM", "std"), sortD = store.get("sortD", -1);   // sortD: -1 = absteigend, 1 = aufsteigend
 let q = "", pMin = store.get("pMin", null), pMax = store.get("pMax", null), fOpen = store.get("fOpen", false);
@@ -180,7 +190,7 @@ function hitsNote() {
   if (!q || !D) return "";
   const cnt = arr => new Set((arr || []).filter(match).map(e => front(e.n))).size;
   const t = [["Spikes", [...(D.log || []), ...(D.week || [])]], ["CM-Spikes", [...(D.cmlog || []), ...(D.cmweek || [])]],
-             ["Hype", [...(D.hype || []), ...(D.ytl || [])]], ["Kandidaten", D.cand], ["Reprint-Lücke", D.rg], ...(DL ? [["Dauerläufer", DL.items]] : [])];
+             ["Hype", [...(D.hype || []), ...(D.ytl || [])]], ["Kandidaten", D.cand], ["Top-Ideen", D.top?.items], ["Reprint-Lücke", D.rg], ["Spoiler", D.sr], ["Turniere", D.tnl], ...(DL ? [["Dauerläufer", DL.items]] : [])];
   return `<div class="note">Treffer für „${esc(q)}“: ${t.map(([l, a]) => `${l} <b>${cnt(a)}</b>`).join(" · ")}</div>`;
 }
 function filterBar(cm) {
@@ -210,6 +220,8 @@ function buildSignals() {
   add(us, "US-Spike"); add(cm, "CM-Spike");   // EDHREC-Hype zählt nicht mehr als Signal
   add([...(D.ytl || []), ...[...us, ...cm, ...(D.hype || [])].filter(e => e.yt)], "YouTube");
   add(D.rg, "Reprint-Lücke");
+  add((D.sr || []).filter(e => !e.up), "Spoiler");
+  add(D.tnl, "Turnier");
 }
 // Steht die Karte (irgendeine Version) schon auf der Watchlist oder in den Käufen?
 function ownTags(e) {
@@ -281,10 +293,26 @@ function ytLink(name) { return "https://www.youtube.com/results?search_query=" +
 function redditLink(name) { return "https://www.reddit.com/r/mtgfinance/search/?q=" + encodeURIComponent(name); }
 
 function cardHTML(e, opt = {}) {
-  const lights = opt.rg ? RGLIGHT : opt.dl ? DLLIGHT : opt.cm ? CMLIGHT : opt.hype ? HYPELIGHT : LIGHT;
+  const lights = opt.sr ? SRLIGHT : opt.rg ? RGLIGHT : opt.dl ? DLLIGHT : opt.cm ? CMLIGHT : opt.hype ? HYPELIGHT : LIGHT;
+  opt.plain = !opt.rg && !opt.dl && !opt.cm && !opt.ytl && !opt.hype && !opt.sr && !opt.tn;
   const starOn = watch[e.id] ? " on" : "";
   let lines = "";
-  if (opt.rg) {
+  if (opt.top) {
+    lines += `<div class="row">💡 <b>${esc(e.why)}</b></div>`;
+    if (e.q) lines += `<div class="row meta">🎯 ${esc(e.q)}</div>`;
+  }
+  if (opt.sr) {
+    lines += `<div class="row">Grund: <b>${esc(e.set)}</b> bringt <b>${e.nn}</b> neue ${e.tk === "mech" ? `Karten mit <b>${esc(e.th)}</b>` : `<b>${esc(e.th)}</b>-Karten`} (z. B. ${(e.ex || []).map(esc).join(", ")}) · gespoilert ab ${dmy(e.sd)}${e.rel > D.today ? ` · erscheint am ${dmy(e.rel)}` : ""}</div>`;
+    lines += `<div class="row meta">${e.nm ? `Diese Karte nennt „${esc(e.th)}“ im Regeltext (belohnt es).` : `Diese Karte ${e.tk === "mech" ? "hat" : "ist selbst ein"} ${esc(e.th)}.`}</div>`;
+    lines += `<div class="row">Cardmarket ${e.bd ? "am " + dmy(e.bd) + " " : ""}${eur(e.b)} → jetzt <b>${eur(e.eur)}</b> ${pc(e.ch)}</div>`;
+    lines += `<div class="row meta">US ${usd(e.ub)} → ${usd(e.u)} ${pc(e.uch)} · EDHREC-Platz ${e.rk}</div>`;
+    if (e.bd && e.bd > e.sd) lines += `<div class="row meta">Ältester gespeicherter Preis ist vom ${dmy(e.bd)} (nach dem Spoiler) – der Anstieg seit dem Spoiler kann größer sein.</div>`;
+    if (e.cs) lines += `<div class="row meta">CM-Verkäufe Ø: gestern ${eur(e.cs[0])} · 7 Tage ${eur(e.cs[1])} · 30 Tage ${eur(e.cs[2])}</div>`;
+    if (e.rp) lines += `<div class="row meta">🔁 Wird im neuen Set nachgedruckt – der Preis fällt dann eher, als dass er steigt.</div>`;
+  } else if (opt.tn) {
+    lines += (e.tn || []).map(x => `<div class="row">🏆 ${esc(x.f)}: ${x.old == null ? "neu in den Top 50" : String(x.old).replace(".", ",") + " %"} → <b>${String(x.now).replace(".", ",")} %</b> ${x.f === "cEDH" ? "Spielrate (letztes Jahr)" : "der Decks"} <span class="meta">(Vergleich ${dmy(x.d)})</span></div>`).join("");
+    lines += `<div class="row">US 7 Tage ${usd(e.old)} → <b>${usd(e.new)}</b> ${pc(e.ch)} · EU ${eur(e.eur)} ${pc(e.euch)}</div>`;
+  } else if (opt.rg) {
     lines += `<div class="row">Neuer Druck <b>${esc(e.set)}</b> (${RGTYPE[e.st] || esc(e.st)}) <b>${eur(e.eur)}</b> · ältere Drucke im Mittel <b>${eur(e.ol)}</b> · Lücke <b>${Math.round((1 - e.gap) * 100)} %</b></div>`;
     lines += `<div class="row meta">Ältere Drucke: ${(e.olds || []).map(([k, v]) => `${esc(k)} ${eur(v)}`).join(" · ")}</div>`;
     if (e.p != null) lines += `<div class="row">Ziel (${Math.round((D.rg_set?.target ?? 0.7) * 100)} % der alten Drucke) ${eur(e.tg)} · Gewinn als Beilage <b class="${e.p >= 0 ? "up" : "down"}">${eur(e.p)}</b>${e.pe != null ? ` · einzeln bestellt <b class="${e.pe >= 0 ? "up" : "down"}">${eur(e.pe)}</b>` : ""}</div>`;
@@ -315,6 +343,9 @@ function cardHTML(e, opt = {}) {
     lines += `<div class="row">US ${usd(e.old)} → <b>${usd(e.new)}</b> ${pc(e.ch)}${e.vs != null ? ` <span class="meta">(${Math.round(e.vs * 100)} Pp. über RL-Schnitt)</span>` : ""}</div>`;
     lines += `<div class="row">Cardmarket ${eur(e.eur)} ${e.euch != null ? "(" + pc(e.euch) + ")" : ""}${e.p != null && e.tg != null ? ` · Gewinn-Schätzung <b class="${e.p >= 0 ? "up" : "down"}">${eur(e.p)}</b>` : ""}</div>`;
     if (e.cs) lines += `<div class="row meta">CM-Verkäufe Ø: gestern ${eur(e.cs[0])} · 7 Tage ${eur(e.cs[1])} · 30 Tage ${eur(e.cs[2])}</div>`;
+    if (caF(e)) lines += `<div class="row meta">✅ CM steigt schon mit (${pc(e.euch)} seit dem Vergleichstag): stärkstes Nachzieh-Merkmal – in der Auswertung zog etwa jede zweite solche Karte nach (ab 5 €).${statTxt("ca") ? " " + statTxt("ca") + "." : ""}</div>`;
+    if (gnF(e)) lines += `<div class="row meta">✅ Gute Nachzieh-Chance: neuere Karte (ab 2020), US-Preis ${String((e.new / e.eur).toFixed(1)).replace(".", ",")}× so hoch wie Cardmarket, Non-Foil, keine Reserved List.${statTxt("gn") ? " " + statTxt("gn") + "." : ""}</div>`;
+    if (opt.cand && e.f) lines += `<div class="row meta">⚠️ Foil-Kandidaten brachten in der Auswertung (Okt./Nov.) meist Verlust – nur etwa jeder neunte mit mind. 3 € Gewinn. Non-Foil lief deutlich besser.</div>`;
     if (e.cz) lines += `<div class="row meta">📈 CM zieht schon nach: Verkäufe der letzten 7 Tage mind. ${Math.round((D.settings.cm_follow ?? 0.2) * 100)} % über dem 30-Tage-Schnitt – Chance kleiner, aber nicht weg</div>`;
     if (cmAbove(e)) lines += `<div class="row meta">🛑 CM schon teurer als US: US-Preis umgerechnet ${eur(+(e.new * D.fx).toFixed(2))}, Cardmarket-Verkäufe ${eur(cmRef(e))} – auf Cardmarket gibt es nichts zum Nachziehen.</div>`;
     if (e.lag) lines += `<div class="row meta">⚠️ CM hinkt stark hinterher – Angebote prüfen: US-Preis ist umgerechnet ${String(e.lag).replace(".", ",")}× so hoch wie die CM-Verkäufe. Oft gibt es auf Cardmarket kaum Angebote zu diesem Preis.</div>`;
@@ -322,11 +353,11 @@ function cardHTML(e, opt = {}) {
     if (out.length) lines += `<div class="row meta">${out.join(" · ")}</div>`;
   }
   const rk = e.id + "|" + (e.f ? 1 : 0);
-  if (!opt.dl) lines += maxRow(e.tg, e.eur) + realRow(rk, e.tg);
+  if (!opt.dl && !opt.sr && !opt.tn) lines += maxRow(e.tg, e.eur) + realRow(rk, e.tg);
   return `<div class="item">
     ${e.img ? `<img loading="lazy" src="${esc(e.img)}" alt="">` : ""}
     <div class="body">
-      <div class="top"><div class="name"><span class="dot l-${e.l}" title="${esc(lights[e.l])}"></span>${esc(e.n)}${e.rl ? '<span class="tag rl">RL</span>' : ""}${isStaple(e) ? `<span class="tag" title="Viel gespielt: Platz ${e.rk} auf EDHREC (Commander). Leichter weiterzuverkaufen – sagt aber nicht voraus, ob Cardmarket nachzieht.">Staple #${e.rk}</span>` : ""}${e.yt ? `<span class="tag ytt" title="In ${e.yt} YouTube-Video(s) der letzten 7 Tage erwähnt">▶ ${e.yt}</span>` : ""}${e.f ? '<span class="tag">Foil</span>' : ""}${opt.rg ? `<span class="tag">${esc(e.set)}</span>${(e.fl || []).includes("pc") ? '<span class="tag warn">Precon – ungetestet</span>' : ""}${(e.fl || []).includes("lr") ? '<span class="tag kg">weniger gespielt</span>' : ""}${(e.fl || []).includes("rp") ? '<span class="tag kg">schon öfter nachgedruckt</span>' : ""}${(e.fl || []).includes("co") ? '<span class="tag kg">Sammlerware</span>' : ""}` : ""}${opt.isNew ? '<span class="tag new">neu</span>' : ""}${(SIG[front(e.n)]?.size || 0) >= 2 ? `<span class="tag sig">${SIG[front(e.n)].size} Signale</span>` : ""}${ownTags(e)}${e.bo ? '<span class="tag warn">möglicher Buyout</span>' : ""}${e.lag && !opt.cm && !opt.hype ? '<span class="tag warn" title="US-Preis ist ein Vielfaches der Cardmarket-Verkäufe – Angebote prüfen">CM hinkt</span>' : ""}${e.ns ? '<span class="tag kg" title="Auf Cardmarket in den letzten 7 Tagen kein Verkauf">kaum gehandelt</span>' : ""}${!opt.cm && !opt.hype && !opt.ytl && !opt.dl && !opt.rg && cmAbove(e) ? '<span class="tag warn" title="Cardmarket ist schon teurer als der neue US-Preis">CM schon teurer als US</span>' : ""}${e.cz && !opt.cm && !opt.hype ? '<span class="tag" title="Cardmarket-Verkäufe der letzten 7 Tage steigen schon">CM zieht nach</span>' : ""}${e.h ? `<span class="tag okt" title="US-Preis liegt seit dem Spike jeden Tag bei mind. ${Math.round((D.settings.hold_min ?? 0.8) * 100)} % des Spike-Preises">hält ${e.h} Tage</span>` : ""}${opt.conf && (e.rl || opt.cm) ? (e.ok === 1 ? '<span class="tag okt">bestätigt</span>' : e.ok === 0 ? '<span class="tag warn">nicht gehalten</span>' : '<span class="tag">unbestätigt</span>') : ""}</div>
+      <div class="top"><div class="name"><span class="dot l-${e.l}" title="${esc(lights[e.l])}"></span>${esc(e.n)}${e.rl ? '<span class="tag rl">RL</span>' : ""}${isStaple(e) ? `<span class="tag" title="Viel gespielt: Platz ${e.rk} auf EDHREC (Commander). Leichter weiterzuverkaufen – sagt aber nicht voraus, ob Cardmarket nachzieht.">Staple #${e.rk}</span>` : ""}${e.yt ? `<span class="tag ytt" title="In ${e.yt} YouTube-Video(s) der letzten 7 Tage erwähnt">▶ ${e.yt}</span>` : ""}${e.f ? '<span class="tag">Foil</span>' : ""}${opt.rg ? `<span class="tag">${esc(e.set)}</span>${(e.fl || []).includes("pc") ? '<span class="tag warn">Precon – ungetestet</span>' : ""}${(e.fl || []).includes("lr") ? '<span class="tag kg">weniger gespielt</span>' : ""}${(e.fl || []).includes("rp") ? '<span class="tag kg">schon öfter nachgedruckt</span>' : ""}${(e.fl || []).includes("co") ? '<span class="tag kg">Sammlerware</span>' : ""}` : ""}${opt.isNew ? '<span class="tag new">neu</span>' : ""}${(SIG[front(e.n)]?.size || 0) >= 2 ? `<span class="tag sig">${SIG[front(e.n)].size} Signale</span>` : ""}${ownTags(e)}${e.bo ? '<span class="tag warn">möglicher Buyout</span>' : ""}${e.lag && !opt.cm && !opt.hype ? '<span class="tag warn" title="US-Preis ist ein Vielfaches der Cardmarket-Verkäufe – Angebote prüfen">CM hinkt</span>' : ""}${e.ns ? '<span class="tag kg" title="Auf Cardmarket in den letzten 7 Tagen kein Verkauf">kaum gehandelt</span>' : ""}${!opt.cm && !opt.hype && !opt.ytl && !opt.dl && !opt.rg && cmAbove(e) ? '<span class="tag warn" title="Cardmarket ist schon teurer als der neue US-Preis">CM schon teurer als US</span>' : ""}${e.cz && !opt.cm && !opt.hype ? '<span class="tag" title="Cardmarket-Verkäufe der letzten 7 Tage steigen schon">CM zieht nach</span>' : ""}${opt.plain && caF(e) ? '<span class="tag okt" title="Cardmarket-Trend ist seit dem Vergleichstag schon gestiegen – stärkstes Nachzieh-Merkmal">CM steigt schon mit</span>' : ""}${opt.plain && gnF(e) ? '<span class="tag okt" title="Release ab 2020, US-Preis mind. 1,5× Cardmarket, Non-Foil, keine Reserved List, kein Buyout-Hinweis">gute Nachzieh-Chance</span>' : ""}${opt.sr ? `<span class="tag">${esc(e.th)}</span>${e.up ? '<span class="tag kg">schon gestiegen</span>' : '<span class="tag okt">noch nicht gestiegen</span>'}${e.rp ? '<span class="tag warn">wird nachgedruckt</span>' : ""}` : ""}${opt.top ? `<span class="tag sig">${esc(e.src)}</span>` : ""}${e.h ? `<span class="tag okt" title="US-Preis liegt seit dem Spike jeden Tag bei mind. ${Math.round((D.settings.hold_min ?? 0.8) * 100)} % des Spike-Preises">hält ${e.h} Tage</span>` : ""}${opt.conf && (e.rl || opt.cm) ? (e.ok === 1 ? '<span class="tag okt">bestätigt</span>' : e.ok === 0 ? '<span class="tag warn">nicht gehalten</span>' : '<span class="tag">unbestätigt</span>') : ""}</div>
       <button class="star${starOn}" data-star="${esc(e.id)}" data-name="${esc(e.n)}" data-set="${esc(e.s)}">★</button></div>
       <div class="meta">${esc(e.s)} · ${RAR[e.r] || "Sonder"} · ${esc(e.bo ? (opt.cm ? "Möglicher Buyout: nur Cardmarket springt, US und Aufmerksamkeit bleiben ruhig" : "Möglicher Buyout: Preis steigt, aber weder Aufmerksamkeit noch Cardmarket ziehen mit") : e.h && e.l === "y" && !opt.cm && !opt.hype ? (e.sd ? `US-Preis hält seit ${e.h} Tagen (Spike am ${e.sd.split("-").reverse().join(".")}), Cardmarket noch nicht nachgezogen – Angebote prüfen` : `US-Preis hält seit ${e.h} Tagen`) : lights[e.l])}</div>
       ${(SIG[front(e.n)]?.size || 0) >= 2 ? `<div class="row meta">Signale: ${[...SIG[front(e.n)]].join(" · ")}</div>` : ""}
@@ -446,11 +477,13 @@ function renderCM() {
 }
 
 function renderHype() {
-  const seg = `<div class="seg"><button data-hv="edh" class="${hypeView === "edh" ? "on" : ""}">EDHREC</button><button data-hv="yt" class="${hypeView === "yt" ? "on" : ""}">▶ YouTube</button></div>`;
+  const seg = `<div class="seg"><button data-hv="spoiler" class="${hypeView === "spoiler" ? "on" : ""}">🔮 Spoiler${D.sr ? ` (${D.sr.length})` : ""}</button><button data-hv="tn" class="${hypeView === "tn" ? "on" : ""}">🏆 Turniere${D.tnl ? ` (${D.tnl.length})` : ""}</button><button data-hv="yt" class="${hypeView === "yt" ? "on" : ""}">▶ YouTube</button><button data-hv="edh" class="${hypeView === "edh" ? "on" : ""}">EDHREC</button></div>`;
+  if (hypeView === "spoiler") return seg + renderSR();
+  if (hypeView === "tn") return seg + renderTN();
   if (hypeView === "yt") {
     const i = D.yt_info || {ok: [], bad: [], videos: 0};
     return seg + filterBar() + `<div class="note">Karten, die in den letzten 7 Tagen in Videos von MTG-Kanälen vorkamen (Titel und Beschreibung), sortiert nach Anzahl der Videos. Die Videos sind direkt verlinkt.
-      <details><summary>Durchsuchte Kanäle${(i.chans || []).some(c => c.stale) ? " ⚠️" : ""}</summary>${i.ok.length} Kanäle, ${i.videos} Videos.${(i.chans || []).map(c => `<br>${c.stale ? "⚠️ " : "✓ "}${esc(c.h)} → ${esc(c.n || "?")} · ${c.last ? `letztes Video ${esc(c.last.split("-").reverse().join("."))}` : "keine Videos"}${c.stale && c.age != null ? ` (seit ${c.age} Tagen kein Video)` : ""}`).join("")}${i.bad.length ? `<br>Nicht erreichbar: ${esc(i.bad.join(", "))}` : ""}<br>Achtung: Wird eine Karte nur in einer langen Liste erwähnt, kann der Treffer zufällig sein – Video kurz ansehen.</details></div>` +
+      ${i.api ? `<br>🔑 YouTube-Schlüssel aktiv (${i.api_ok} Kanäle über die Schnittstelle, bis zu 50 Videos je Kanal).` : ""}<details><summary>Durchsuchte Kanäle${(i.chans || []).some(c => c.stale) ? " ⚠️" : ""}</summary>${i.ok.length} Kanäle, ${i.videos} Videos.${(i.chans || []).map(c => `<br>${c.stale ? "⚠️ " : "✓ "}${esc(c.h)} → ${esc(c.n || "?")} · ${c.last ? `letztes Video ${esc(c.last.split("-").reverse().join("."))}` : "keine Videos"}${c.stale && c.age != null ? ` (seit ${c.age} Tagen kein Video)` : ""}`).join("")}${i.bad.length ? `<br>Nicht erreichbar: ${esc(i.bad.join(", "))}` : ""}<br>Achtung: Wird eine Karte nur in einer langen Liste erwähnt, kann der Treffer zufällig sein – Video kurz ansehen.</details></div>` +
       list(filt(D.ytl || []), {ytl: true, buy: true, empty: D.ytl ? "Keine Karten in aktuellen Videos gefunden." : "YouTube-Daten kommen mit dem nächsten Update."});
   }
   return seg + filterBar() + startHint() + `<div class="note">Karten, deren Beliebtheit auf EDHREC (Commander) in ca. 7 Tagen deutlich gestiegen ist. Nur zur Info – zählt nicht mehr für die Ampel, weil sich das Signal in der Auswertung als schwach gezeigt hat.<br>
@@ -460,11 +493,42 @@ function renderHype() {
 
 function renderCand() {
   const s = D.settings;
-  const sw = `<div class="seg"><button data-candv="short" class="${candView === "short" ? "on" : ""}">Kurzfristig</button><button data-candv="long" class="${candView === "long" ? "on" : ""}">Langfristig – Reprint-Lücke${D.rg ? ` (${D.rg.length})` : ""}</button></div>`;
+  const sw = `<div class="seg"><button data-candv="top" class="${candView === "top" ? "on" : ""}">⭐ Top-Ideen${D.top ? ` (${D.top.items.length})` : ""}</button><button data-candv="short" class="${candView === "short" ? "on" : ""}">Kurzfristig</button><button data-candv="long" class="${candView === "long" ? "on" : ""}">Langfristig – Reprint-Lücke${D.rg ? ` (${D.rg.length})` : ""}</button></div>`;
+  if (candView === "top") return sw + renderTop();
   if (candView === "long") return sw + renderRG();
   return sw + filterBar() + startHint() + `<div class="note">Kaufchancen: US-Preis steigt, Cardmarket hinkt hinterher, Ampel nicht rot (ein roter Spike zählt, wenn der US-Preis mind. ${s.hold_days ?? 3} Tage hält) und geschätzter Gewinn mind. ${eur(s.min_profit)}.
     <details><summary>Wie wird geschätzt?</summary>Erwarteter Cardmarket-Preis = Cardmarket-Normalpreis (Ø der Verkäufe der letzten 30 Tage, sonst der Trend <b>vor</b> dem Spike) × US-Anstieg (steigt US um 30 %, rechnet das Tool mit +30 % auf den bisherigen EU-Preis). So zählt jede Karte mit ihrem eigenen EU/US-Abstand. Einkauf = Cardmarket-Trend + ${Math.round((s.markup ?? 0.15) * 100)} % (Englisch ab Excellent, Verkäuferland, Zoll). Vom erwarteten Preis gehen ${Math.round(s.fee * 100)} % Gebühr, ${eur(s.pack ?? 0.5)} Verpackung und der Versand beim Einkauf ab (${eur(ship().low)} unter ${eur(ship().limit)}, ${eur(ship().high)} ab ${eur(ship().limit)}), minus der Einkauf. Kaufst du mehrere Karten beim selben Verkäufer, teilt sich der Versand – dann ist die Rechnung vorsichtig.<br><b>Max. gesamt</b> = was du insgesamt (Karte + Versand, wie im Warenkorb) höchstens zahlen darfst, damit dir mind. ${eur(s.min_profit)} Gewinn bleiben. Bei mehreren Karten vom selben Verkäufer: die Werte zusammenzählen und mit dem Warenkorb vergleichen. Nur eine Schätzung – Grund des Spikes immer prüfen!</details></div>` + resultNote() +
-    list(filt(D.cand), {buy: true, empty: "Heute keine Kandidaten."});
+    list(filt(D.cand), {buy: true, cand: true, empty: "Heute keine Kandidaten."});
+}
+
+// Top-Kaufideen: höchstens 20 Karten aus allen Quellen, nur Gründe, die sich in den eigenen Bilanzen bewähren
+function renderTop() {
+  const T = D.top;
+  if (!T) return `<div class="empty">Die Top-Kaufideen erscheinen mit dem nächsten täglichen Update.</div>`;
+  const items = filt(T.items), watchI = filt(T.watch || []);
+  const rs = Object.values(T.reasons || {});
+  const opt = e => ({top: true, buy: true, rg: e.src === "Reprint-Lücke", sr: e.src === "Spoiler-Radar", dl: e.src === "Dauerläufer", cand: e.src === "Kandidaten"});
+  return filterBar() + `<details class="note"><summary>Was zeigt diese Liste? (${T.items.length} Karten, angezeigt ${items.length})</summary>Die besten Kaufideen aus allen Quellen, höchstens ${T.max} Karten, nur ab 5 €. Jede Karte hat einen Grund in einem Satz und die bisher gemessene Trefferquote dieses Grundes.<br>
+    Ein Grund kommt nur in die Liste, wenn er in den eigenen Bilanzen mind. ${T.min_n} Ergebnisse hat und davon mind. ${Math.round(T.min_win * 100)} % mit Gewinn – sonst fliegt er automatisch raus. Unklare Fälle kommen nicht hinein. Keine Garantie: Die Kaufentscheidung liegt bei dir.<br><br>
+    <b>Gründe und ihr Stand:</b>${rs.map(r => `<br>${r.ok ? "✅" : "⏸️"} <b>${esc(r.label)}</b>: ${esc(r.why_ok)}${r.pre && r.ok ? ` <span class="meta">(${esc(r.pre)})</span>` : ""}`).join("")}</details>`
+    + wantsBox([...items, ...watchI], "top")
+    + (items.length ? items.map(e => cardHTML(e, opt(e))).join("") : `<div class="empty">Heute keine Top-Ideen${T.items.length ? " mit diesen Filtern" : ""}.<br>Das ist normal, solange die Bilanzen noch klein sind – siehe „Gründe und ihr Stand“.</div>`)
+    + (watchI.length ? `<h2>👀 Nur beobachten – Grund noch nicht bewährt (${watchI.length})</h2><div class="note">Diese Karten passen zu einem Grund, der in den eigenen Bilanzen noch zu wenig Ergebnisse hat oder bisher nicht genug Gewinn brachte. Bei jeder Karte steht der aktuelle Stand. Eher kleine Mengen oder abwarten.</div>`
+       + watchI.map(e => cardHTML(e, opt(e))).join("") : "");
+}
+
+// Wants-Liste für Cardmarket: Text zum Kopieren (max. 150 Karten pro Liste)
+let wantsOpen = null;
+function wantsBox(items, key) {
+  const names = [...new Map((items || []).map(e => [String(e.n || "").toLowerCase(), e.n])).values()].filter(Boolean);
+  if (!names.length) return "";
+  const parts = [];
+  for (let i = 0; i < names.length; i += 150) parts.push(names.slice(i, i + 150));
+  return `<details class="note"${wantsOpen === key ? " open" : ""} data-wants="${key}"><summary>📋 Als Cardmarket-Wants-Liste kopieren (${names.length} Karten)</summary>
+    So geht's: Cardmarket → <b>Wants</b> → neue Liste anlegen → <b>Add Deck List</b> (Decklist hinzufügen) → Text einfügen → <b>Add</b>. Danach in der Liste alle Karten auswählen und über <b>Bulk Modification</b> Sprache <b>Englisch</b> und Zustand <b>ab Excellent</b> einstellen. Über den <b>Shopping Wizard</b> der Liste siehst du dann, welcher Verkäufer viele dieser Karten hat – so teilt sich der Versand.${parts.length > 1 ? `<br>Cardmarket erlaubt höchstens 150 Karten pro Liste – daher ${parts.length} Teile.` : ""}<br>
+    Es ist immer „1“ Stück eingetragen und keine bestimmte Ausgabe – die günstigste passende Ausgabe zeigt Cardmarket dann selbst.
+    ${parts.map((p, i) => `<textarea readonly rows="5" style="width:100%;margin-top:8px;font-size:13px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px" id="wt-${key}-${i}">${esc(p.map(n => "1 " + n).join("\n"))}</textarea>
+    <button class="btn alt" data-copy="wt-${key}-${i}">📋 ${parts.length > 1 ? `Teil ${i + 1} ` : ""}kopieren</button>`).join("")}</details>`;
 }
 
 // Langfristige Kandidaten: günstiger Nachdruck eines Commander-Staples (Haltedauer 1–2 Jahre)
@@ -480,7 +544,7 @@ function renderRG() {
     <b>Gewinn als Beilage</b> = Ziel (${Math.round((s.target ?? 0.7) * 100)} % der alten Drucke) − ${Math.round(D.settings.fee * 100)} % Gebühr − ${eur(D.settings.pack ?? 0.5)} Verpackung − Einkauf (Trend + ${Math.round((D.settings.markup ?? 0.15) * 100)} %), ohne Versand – für Karten, die du in eine Bestellung legst, die du sowieso machst. <b>Einzeln bestellt</b> = dasselbe minus Versand beim Einkauf (${eur(ship().low)} unter ${eur(ship().limit)}, sonst ${eur(ship().high)}) – lohnt sich die Karte auch allein?<br>
     Ampel: <span class="dot l-g"></span>Preis stabil oder steigt wieder · <span class="dot l-y"></span>noch zu neu · <span class="dot l-r"></span>fällt noch.<br>
     Abzeichen mit Vorsicht: <b>Precon – ungetestet</b> (Nachdrucke aus Commander-Decks erholten sich früher deutlich seltener), <b>weniger gespielt</b>, <b>schon öfter nachgedruckt</b>, <b>Sammlerware</b>. Keine Garantie – die Kaufentscheidung liegt bei dir.</details>`
-    + rgResult() + list(items, {rg: true, buy: true, empty: "Keine Karten mit diesen Filtern."});
+    + rgResult() + wantsBox(items, "rg") + list(items, {rg: true, buy: true, empty: "Keine Karten mit diesen Filtern."});
 }
 function rgResult() {
   const r = D.rg_res || {}, labels = {182: "6 Monaten", 365: "12 Monaten", 730: "24 Monaten"};
@@ -492,6 +556,46 @@ function rgResult() {
   return `<details class="note"><summary>📊 Bilanz: Lohnt sich das?</summary>Das Tool merkt sich jede Karte am ersten Tag in dieser Liste (bisher ${(D.rg_logged || 0).toLocaleString("de-DE")} seit ${first ? first.toLocaleDateString("de-AT") : "–"}) mit ihrem Preis und prüft nach 6, 12 und 24 Monaten, was daraus geworden ist – getrennt für Karten mit und ohne Unsicherheits-Abzeichen.<br>
     <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${Math.round(D.settings.fee * 100)} % Gebühr − ${eur(D.settings.pack ?? 0.5)} Verpackung − Einkauf (Preis am Merk-Tag + ${Math.round((D.settings.markup ?? 0.15) * 100)} %), als Beilage ohne Versand.<br>
     ${tables ? `<span class="meta">n = Karten · CM = Preis-Änderung (Median) · ↑ = Anteil gestiegen · Gewinn = netto pro Karte (Median) · ✓ = Anteil mit Gewinn</span><br>` + tables : `<i>Erste Ergebnisse ab ca. ${due}.</i>`}</details>`;
+}
+
+// Spoiler-Radar: neue Sets -> gehäufte Kreaturtypen/Mechaniken -> ältere Karten
+function renderSR() {
+  if (!D.sr) return `<div class="empty">Der Spoiler-Radar erscheint mit dem nächsten täglichen Update.</div>`;
+  const s = D.sr_set || {}, th = D.sr_th || [];
+  const b = (v, l) => `<button data-sronly="${v}" class="${srOnly === v ? "on" : ""}">${l}</button>`;
+  let items = filt(D.sr);
+  if (srOnly === "notup") items = items.filter(e => !e.up && !e.rp);
+  return filterBar() + `<div class="seg f"><span>Zeigen:</span>${b("all", "Alle")}${b("notup", "Nur noch nicht gestiegen")}</div>
+    <details class="note"><summary>Was zeigt dieser Bereich? (${D.sr.length} Karten, ${th.length} Themen, angezeigt ${items.length})</summary>Wenn ein neues Set viele Karten eines Kreaturtyps (z. B. Wale, Kraken) oder einer Mechanik bringt, steigen oft ältere Commander-Karten, die dazu passen. Das Tool liest jeden Tag die Karten neuer und noch nicht erschienener Sets bei Scryfall (Sets der letzten ${Math.round((s.recent ?? 21) / 7)} Wochen und kommende), sucht Typen/Mechaniken, die mind. ${s.min_new ?? 3}× vorkommen und mind. ${s.lift ?? 4}× so häufig sind wie sonst, und zeigt ältere Karten damit (ab ${eur(s.min_eur ?? 3)}, EDHREC-Platz bis ${(s.rank ?? 15000).toLocaleString("de-DE")}, höchstens ${s.per_theme ?? 25} pro Thema).<br>
+    Daneben steht, wie sich der Cardmarket-Preis seit dem ersten Spoiler entwickelt hat. <b>Noch nicht gestiegen</b> = unter +${Math.round((s.risen ?? 0.1) * 100)} %.<br>
+    Ampel: <span class="dot l-g"></span>US steigt schon, Cardmarket noch nicht · <span class="dot l-y"></span>beide noch ruhig · <span class="dot l-r"></span>schon stark gestiegen oder wird nachgedruckt.<br>
+    Wichtig: Solche Karten steigen oft innerhalb von Stunden nach einem Spoiler – das Tool läuft nur 1× am Tag. Der Wert liegt bei Karten, die noch nicht gestiegen sind. Nicht jede passende Karte steigt – Grund kurz prüfen.</details>`
+    + (th.length ? `<details class="note"><summary>🔮 Erkannte Themen (${th.length})</summary>${th.map(t => `<b>${esc(t.t)}</b> ${t.kind === "mech" ? "(Mechanik)" : "(Typ)"} in ${esc(t.set)} (${esc((t.sets || []).join("/"))}): ${t.nn} neue Karten, ${String(t.lift).replace(".", ",")}× so häufig wie sonst, ${t.n} ältere Karten · ab ${dmy(t.sd)} · z. B. ${(t.ex || []).map(esc).join(", ")}`).join("<br>")}</details>` : "")
+    + srResult() + wantsBox(items.filter(e => !e.up), "sr")
+    + list(items, {sr: true, buy: true, empty: th.length ? "Keine Karten mit diesen Filtern." : "Gerade keine Themen in neuen Sets erkannt."});
+}
+function srResult() {
+  const r = D.sr_res || {};
+  const first = D.sr_from ? new Date(D.sr_from + "T12:00") : null;
+  const due = first ? new Date(first.getTime() + 7 * 864e5).toLocaleDateString("de-AT") : "–";
+  const tables = [7, 30, 90].filter(n => (r[n] || []).length).map(n => `<b>Nach ${n} Tagen</b><table class="res dlr">
+    <tr><td></td><td>n</td><td>CM</td><td>≥+10 %</td><td>Gewinn</td><td>✓</td></tr>
+    ${r[n].map(x => `<tr><td>${esc(x.g)}</td><td>${x.n}</td><td>${pc(x.ch)}</td><td>${Math.round(x.up * 100)} %</td><td><b class="${x.pm > 0 ? "up" : "down"}">${eur(x.pm)}</b></td><td>${Math.round(x.win * 100)} %</td></tr>`).join("")}</table>`).join("<br>");
+  return `<details class="note"><summary>📊 Bilanz: Lohnt sich das?</summary>Das Tool merkt sich jede Karte am ersten Tag im Spoiler-Radar (bisher ${(D.sr_logged || 0).toLocaleString("de-DE")} seit ${first ? first.toLocaleDateString("de-AT") : "–"}) und prüft nach 7, 30 und 90 Tagen, was daraus geworden ist.<br>
+    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${Math.round(D.settings.fee * 100)} % Gebühr − ${eur(D.settings.pack ?? 0.5)} Verpackung − Versand beim Einkauf − Einkauf (CM-Preis am Merk-Tag + ${Math.round((D.settings.markup ?? 0.15) * 100)} %).<br>
+    ${tables ? `<span class="meta">n = Karten · CM = Preis-Änderung (Median) · ≥+10 % = Anteil mind. +10 % · Gewinn = netto pro Karte (Median) · ✓ = Anteil mit Gewinn</span><br>` + tables : `<i>Erste Ergebnisse ab ca. ${due}.</i>`}</details>`;
+}
+
+// Turniere: Karten, deren Spielrate in Turnieren zulegt (cEDH über EDHTop16, sonst MTGGoldfish Format-Staples)
+function renderTN() {
+  const i = D.tn_info || {};
+  const items = filt(D.tnl || []);
+  const top = Object.entries(i.top || {});
+  return filterBar() + `<details class="note"><summary>Was zeigt dieser Bereich? (${(D.tnl || []).length} Karten)</summary>Karten, die in Turnieren gerade öfter gespielt werden – nur zur Info, zählt nicht für die Ampel. Quellen: <b>cEDH</b> über EDHTop16 (Spielrate über das letzte Jahr), <b>Standard, Pioneer, Modern, Legacy, Vintage</b> über die MTGGoldfish-Format-Staples (Top 50, Anteil der Decks).<br>
+    Signal: Formate mind. +5 Prozentpunkte gegenüber vor ca. 14 Tagen oder neu in den Top 50 mit mind. 10 %; cEDH mind. +1 Punkt und +20 % gegenüber vor ca. 30 Tagen (weil EDHTop16 nur den Jahreswert zeigt, reagiert das langsam).<br>
+    Daten gesammelt: ${i.days || 0} Tag${i.days === 1 ? "" : "e"} seit ${i.from ? dmy(i.from) : "–"}. Erste Signale bei den Formaten nach ca. 1 Woche, bei cEDH nach ca. 3 Wochen. Nach etwa 2 Monaten prüfe ich, ob die Signale mit den Preisen zusammenpassen.</details>`
+    + (top.length ? `<details class="note"><summary>🏆 Meistgespielt heute</summary>${top.map(([f, l]) => `<b>${esc(f)}</b>: ${l.map(([n, v]) => `${esc(n)} ${String(v).replace(".", ",")} %`).join(" · ")}`).join("<br>")}</details>` : "")
+    + list(items, {tn: true, buy: true, empty: i.days > 1 ? "Gerade keine Karte mit deutlich steigender Spielrate." : "Die Turnierdaten werden gerade erst gesammelt – erste Signale in ca. 1 Woche."});
 }
 
 // Ergebnis-Archiv: Was ist nach 7/14/30 Tagen wirklich passiert?
@@ -512,7 +616,7 @@ async function renderWatch() {
   const ids = Object.keys(watch);
   if (!ids.length) return `<div class="empty">Noch nichts markiert.<br>Tippe bei einer Karte auf ★, um sie zu beobachten.</div>`;
   if (!PRICES) { try { PRICES = await (await fetch("prices.json?" + Date.now())).json(); } catch { PRICES = {}; } }
-  return ids.map(id => {
+  return wantsBox(ids.map(id => ({n: watch[id].n})), "watch") + ids.map(id => {
     const w = watch[id], p = PRICES[id];
     const now = p ? (p[2] ?? p[3]) : null, wk = p ? p[6] : null;
     return `<div class="item"><div class="body">
@@ -588,10 +692,18 @@ document.addEventListener("click", ev => {
   if (t.id === "theme") { const dark = document.documentElement.classList.toggle("dark"); store.set("theme", dark ? "dark" : "light"); t.textContent = dark ? "☀️" : "🌙"; return; }
   if (t.dataset.t) { tab = t.dataset.t; render(); return; }
   if (t.dataset.cv) { cmView = t.dataset.cv; render(); return; }
-  if (t.dataset.candv) { candView = t.dataset.candv; store.set("candView", candView); render(); return; }
+  if (t.dataset.candv) { candView = t.dataset.candv; store.set("candView2", candView); render(); return; }
+  if (t.dataset.sronly) { srOnly = t.dataset.sronly; store.set("srOnly", srOnly); render(); return; }
+  if (t.dataset.copy) {
+    const ta = document.getElementById(t.dataset.copy); if (!ta) return;
+    const done = () => { const o = t.textContent; t.textContent = "✓ kopiert"; setTimeout(() => t.textContent = o, 1500); };
+    if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); document.execCommand("copy"); done(); });
+    else { ta.select(); document.execCommand("copy"); done(); }
+    return;
+  }
   if (t.dataset.rgsafe) { rgSafe = t.dataset.rgsafe; store.set("rgSafe", rgSafe); render(); return; }
   if (t.dataset.dlus) { dlUS = t.dataset.dlus; store.set("dlUS", dlUS); render(); return; }
-  if (t.dataset.hv) { hypeView = t.dataset.hv; render(); return; }
+  if (t.dataset.hv) { hypeView = t.dataset.hv; store.set("hypeView", hypeView); render(); return; }
   if (t.dataset.v) { spikeView = t.dataset.v; render(); return; }
   if (t.dataset.stf) { stF = t.dataset.stf; store.set("stF", stF); render(); return; }
   if (t.dataset.rlf) { rlF = t.dataset.rlf; store.set("rlF", rlF); render(); return; }
@@ -612,8 +724,9 @@ document.addEventListener("click", ev => {
     else {
       const all = [...(D?.log || []), ...(D?.week || []), ...(D?.hype || []), ...(D?.cand || [])];
       const e = all.find(x => x.id === id), c = [...(D?.cmlog || []), ...(D?.cmweek || [])].find(x => x.id === id);
-      const dle = (DL?.items || []).find(x => x.id === id), rge = (D?.rg || []).find(x => x.id === id);
-      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: e ? e.new : c ? c.un : dle ? dle.u0 : rge ? rge.u : null, since: new Date().toISOString().slice(0, 10)};
+      const dle = (DL?.items || []).find(x => x.id === id), rge = [...(D?.rg || []), ...(D?.sr || [])].find(x => x.id === id);
+      const tne = [...(D?.tnl || []), ...(D?.ytl || []), ...(D?.top?.items || [])].find(x => x.id === id);
+      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: e ? e.new : c ? c.un : dle ? dle.u0 : rge ? rge.u : tne ? (tne.new ?? tne.u ?? tne.u0) : null, since: new Date().toISOString().slice(0, 10)};
       t.classList.add("on");
     }
     store.set("watch", watch); return;
@@ -648,6 +761,7 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "q" && !ev.target.value && q) { q = ""; render(); }
 });
 document.addEventListener("toggle", ev => {
+  if (ev.target.dataset && ev.target.dataset.wants) wantsOpen = ev.target.open ? ev.target.dataset.wants : null;
   if (ev.target.classList && ev.target.classList.contains("flt")) { fOpen = ev.target.open; store.set("fOpen", fOpen); }
 }, true);
 document.addEventListener("change", ev => {

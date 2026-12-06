@@ -11,6 +11,7 @@ dazu der offizielle Cardmarket-Preis-Führer (Durchschnitt der Verkäufe gestern
 """
 import datetime as dt
 import gzip
+import html
 import json
 import os
 import re
@@ -88,6 +89,33 @@ RG_RECENT_DAYS = 730            # Nachdruck in den 2 Jahren davor -> Abzeichen "
 RG_COLLECTOR_GAP = 0.25         # Lücke riesig (neu unter 25 %) -> alte Drucke sind wohl Sammlerware
 RG_OUTCOME_DAYS = (182, 365, 730)   # Bilanz nach 6 / 12 / 24 Monaten
 RG_LOG_KEEP = 800               # gemerkte Karten gut 2 Jahre aufheben
+# Top-Kaufideen (Übersicht für das Gewerbe): nur Gründe, die sich in den eigenen Bilanzen bewähren
+TOP_MAX = 20                    # höchstens 20 Karten
+TOP_PER_SRC = 8                 # höchstens 8 pro Grund (Mischung)
+TOP_MIN_EUR = 5.0               # nur Karten ab 5 EUR (Verkaufsziel des Users)
+TOP_MIN_N = 10                  # ein Grund braucht mind. 10 Ergebnisse ...
+TOP_MIN_WIN = 0.40              # ... und mind. 40 % davon mit Gewinn (und Gewinn-Median nicht im Minus), sonst fliegt er raus
+TOP_WATCH = 12                  # zusätzlich bis zu 12 Karten "nur beobachten" (Gründe noch nicht bewährt)
+# Spoiler-Radar: neue Sets (Vorschau/gerade erschienen) -> gehäufte Kreaturtypen/Mechaniken -> ältere passende Karten
+SR_RECENT_DAYS = int(os.environ.get("SR_RECENT_DAYS") or 30)            # Sets, die höchstens 3 Wochen draußen sind oder noch kommen
+SR_SET_TYPES = {"expansion", "core", "masters", "draft_innovation", "commander"}
+SR_SKIP_TYPES = {"token", "memorabilia", "funny", "alchemy", "minigame", "vanguard", "treasure_chest"}
+SR_MIN_NEW = 3                  # Typ/Mechanik kommt auf mind. 3 neuen Karten vor ...
+SR_MIN_LIFT = 4.0               # ... und mind. 4x so oft wie im Durchschnitt aller Karten (Kreaturtypen)
+SR_MIN_LIFT_MECH = 8.0          # Mechaniken: mind. 8x so oft (sonst z. B. jede Landfall-Karte)
+SR_MIN_PAYOFF = 5               # Kreaturtyp zählt nur, wenn mind. 5 ältere Karten ihn im Regeltext belohnen
+SR_MIN_SET = 6                  # Set braucht mind. 6 neue Karten (früh in der Vorschau-Zeit reicht das)
+SR_SKIP_SETS = {"plst", "mb2", "sld"}
+SR_BASE_MIN = 5                 # es gibt mind. 5 ältere Karten damit (sonst ganz neue Mechanik)
+SR_BASE_MAX = 600               # ... aber höchstens 600 (sonst zu allgemein, z. B. Human, Flying)
+SR_MIN_EUR = 3.0                # ältere Karte kostet auf Cardmarket mind. 3 EUR
+SR_RANK = 15000                 # und wird in Commander gespielt (EDHREC-Platz bis 15.000)
+SR_PER_THEME = 25               # höchstens 25 Karten pro Thema (die meistgespielten)
+SR_RISEN = 0.10                 # ab +10 % seit dem Spoiler gilt die Karte als "schon gestiegen"
+SR_OUTCOME_DAYS = (7, 30, 90)   # Bilanz nach 7 / 30 / 90 Tagen
+SR_LOG_KEEP = 200
+SR_STOP = {"aura", "equipment", "vehicle", "saga", "plains", "island", "swamp", "mountain", "forest",
+           "human", "soldier", "wizard", "warrior", "cleric", "rogue", "shaman", "knight"}
 MJ = "https://mtgjson.com/api/v5/"
 STORE = "store"                 # wird im Branch "daten" aufbewahrt
 SITE = "site"                   # wird als Webseite veröffentlicht
@@ -110,6 +138,12 @@ YT_CHANNELS = [
     "@VintageMagic",                 # Vintage Magic / Daniel Chang (Name geschätzt)
     "@MagicAids",                    # Magic Aids (Name geschätzt)
 ]
+TN_FORMATS = ["standard", "pioneer", "modern", "legacy", "vintage"]   # MTGGoldfish Format-Staples
+TN_LABEL = {"standard": "Standard", "pioneer": "Pioneer", "modern": "Modern", "legacy": "Legacy",
+            "vintage": "Vintage", "cedh": "cEDH"}
+TN_UP = 5.0                     # Signal: Anteil der Decks mind. +5 Prozentpunkte in ~14 Tagen ...
+TN_NEW = 10.0                   # ... oder neu in den Top 50 mit mind. 10 % der Decks
+TN_KEEP = 100                   # Turnierdaten 100 Tage aufheben
 YT_DAYS = 7                     # Erwähnungen der letzten 7 Tage zählen
 YT_STALE_DAYS = 30              # Kanal ohne neues Video seit so vielen Tagen -> Hinweis im Tab
 YT_DESC_CHARS = 400             # nur den Anfang der Videobeschreibung durchsuchen (weniger Fehltreffer)
@@ -319,10 +353,26 @@ def iter_cards(path):
                     yield json.loads(line)
 
 
-def parse(path):
+def parse(path, today=None):
+    """Liest alle Karten. Zusätzlich (für den Spoiler-Radar): Regeltext/Typen aller Karten (oinfo)
+    und die Karten neuer bzw. noch nicht erschienener Sets (spoil)."""
     cards, snap, by_oracle, meta = {}, {}, {}, {}
+    oinfo, spoil = {}, []
+    recent = ((dt.date.fromisoformat(today) - dt.timedelta(days=SR_RECENT_DAYS)).isoformat() if today else None)
     if True:
         for c in iter_cards(path):
+            if c.get("lang") == "en" and not c.get("digital") and c.get("oracle_id") and c.get("set_type") not in SR_SKIP_TYPES:
+                o, rd0 = c["oracle_id"], c.get("released_at") or "9999"
+                if o not in oinfo:
+                    faces = c.get("card_faces") or [c]
+                    txt = "\n".join(f.get("oracle_text") or "" for f in faces) or c.get("oracle_text") or ""
+                    oinfo[o] = [c.get("type_line") or "", txt.lower(), tuple(c.get("keywords") or ()), rd0, c.get("name")]
+                elif rd0 < oinfo[o][3]:
+                    oinfo[o][3] = rd0   # Erstdruck merken
+                if recent and rd0 >= recent and c.get("set_type") in SR_SET_TYPES and c.get("set") not in SR_SKIP_SETS:
+                    sn = re.sub(r"\s+(Commander|Commander Decks)$", "", c.get("set_name") or "")
+                    spoil.append({"k": sn, "set": c.get("set"), "rd": rd0, "o": o, "n": c.get("name"),
+                                  "pv": (c.get("preview") or {}).get("previewed_at")})
             rl = bool(c.get("reserved"))
             if c.get("lang") != "en" or c.get("digital") or (c.get("rarity") not in RARITIES and not rl):
                 continue
@@ -348,7 +398,7 @@ def parse(path):
             special = bool(c.get("promo") or c.get("border_color") == "borderless" or c.get("full_art")
                            or c.get("variation") or RG_SPECIAL_FX & set(c.get("frame_effects") or []))
             meta[c["id"]] = (c.get("set"), c.get("set_type"), special)
-    return cards, snap, by_oracle, meta
+    return cards, snap, by_oracle, meta, oinfo, spoil
 
 
 # ------------------------- YouTube -------------------------
@@ -405,6 +455,22 @@ def yt_videos(channel_id):
     return out
 
 
+def yt_videos_api(channel_id, key):
+    """Wie yt_videos, aber über die offizielle YouTube-Schnittstelle (mit Schlüssel): bis zu 50 neueste Videos
+    statt 15 – wichtig für Kanäle, die viele Videos pro Woche hochladen."""
+    r = requests.get("https://www.googleapis.com/youtube/v3/playlistItems",
+                     params={"part": "snippet", "playlistId": "UU" + channel_id[2:], "maxResults": 50, "key": key},
+                     headers=UA, timeout=30)
+    r.raise_for_status()
+    out = []
+    for it in r.json().get("items", []):
+        sn = it.get("snippet") or {}
+        out.append({"v": (sn.get("resourceId") or {}).get("videoId", ""), "t": sn.get("title", ""),
+                    "ch": sn.get("channelTitle", ""), "d": (sn.get("publishedAt") or "")[:10],
+                    "txt": (sn.get("description") or "")[:YT_DESC_CHARS]})
+    return out
+
+
 def name_index(names):
     """Kartennamen nach erstem Wort sortiert, damit die Suche im Text schnell geht."""
     idx = {}
@@ -435,13 +501,22 @@ def youtube(names, today):
     store = load(f"{STORE}/yt.json", {})
     cache, videos = store.get("ids", {}), store.get("videos", {})
     ok, bad, chans = [], [], []
+    key, api_ok = os.environ.get("YT_API_KEY", "").strip(), 0
     for h in YT_CHANNELS:
         cid = yt_resolve(h, cache)
         if not cid:
             bad.append(h)
             continue
         try:
-            vids = yt_videos(cid)
+            vids = None
+            if key:
+                try:
+                    vids = yt_videos_api(cid, key)
+                    api_ok += 1
+                except Exception as ex:
+                    print(f"YouTube-Schnittstelle {h}: {ex} – nehme den normalen Feed")
+            if vids is None:
+                vids = yt_videos(cid)
             for v in vids:
                 if v["v"]:
                     videos[v["v"]] = v
@@ -464,11 +539,100 @@ def youtube(names, today):
             hits.setdefault(n, []).append({"t": v["t"], "u": "https://www.youtube.com/watch?v=" + v["v"],
                                            "ch": v["ch"], "d": v["d"]})
     save(f"{STORE}/yt.json", {"ids": cache, "videos": videos})
-    print(f"YouTube: {len(ok)} Kanäle ok, nicht erreichbar: {bad or '-'}; {len(videos)} Videos, {len(hits)} Karten erwähnt")
+    print(f"YouTube: {len(ok)} Kanäle ok, nicht erreichbar: {bad or '-'}; {len(videos)} Videos, {len(hits)} Karten erwähnt"
+          f"{f' (Schlüssel: {api_ok} Kanäle über die Schnittstelle)' if key else ' (ohne Schlüssel)'}")
     for c in chans:
         if c["stale"]:
             print(f"YouTube {c['h']} ({c['n']}): kein Video seit {c['age']} Tagen")
-    return hits, {"ok": ok, "bad": bad, "videos": len(videos), "chans": chans, "stale_days": YT_STALE_DAYS}
+    return hits, {"ok": ok, "bad": bad, "videos": len(videos), "chans": chans, "stale_days": YT_STALE_DAYS,
+                  "api": bool(key), "api_ok": api_ok}
+
+
+# ------------------------- Turnierdaten -------------------------
+def goldfish_staples(fmt):
+    """MTGGoldfish Format-Staples: die 50 meistgespielten Karten eines Formats mit Anteil der Decks in %."""
+    r = requests.get(f"https://www.mtggoldfish.com/format-staples/{fmt}/full/all", headers=YT_HDR, timeout=60)
+    r.raise_for_status()
+    out = {}
+    for tr in r.text.split("<tr")[1:]:
+        m = re.search(r'data-card-id="([^"]+)"', tr)
+        p = re.search(r">\s*(\d+(?:\.\d+)?)\s*%\s*<", tr)
+        if m and p:
+            name = re.sub(r"\s*<[^>]*>|\s*\[[^\]]*\]", "", html.unescape(m.group(1))).strip()
+            out.setdefault(name, float(p.group(1)))
+    return out
+
+
+def edhtop16_staples():
+    """EDHTop16 (cEDH-Turniere): Spielrate jeder Staple-Karte über das letzte Jahr (in %)."""
+    r = requests.get("https://edhtop16.com/staples", headers=YT_HDR, timeout=90)
+    r.raise_for_status()
+    out = {}
+    for m in re.finditer(r'"name":"((?:[^"\\]|\\.)+)"', r.text):
+        p = re.search(r'"playRateLastYear":([\d.eE+-]+)', r.text[m.end():m.end() + 300])
+        if p and m.group(1)[:1].isupper():   # nur Kartennamen (keine Technik-Felder wie "imageUrls")
+            try:
+                out.setdefault(json.loads('"' + m.group(1) + '"'), float(p.group(1)))
+            except ValueError:
+                pass
+    if out and max(out.values()) <= 1.0:   # als Anteil (0,08) geliefert -> in Prozent umrechnen
+        out = {k: round(v * 100, 2) for k, v in out.items()}
+    return out
+
+
+def tournaments(today):
+    """Sammelt täglich die Turnier-Spielraten (cEDH + Konstruiert-Formate) und meldet Karten, die zulegen.
+    Signal Formate: Anteil der Decks mind. +TN_UP Prozentpunkte gegenüber vor ~14 Tagen (oder neu in den Top 50
+    mit mind. TN_NEW %). Signal cEDH (nur Jahreswert verfügbar): mind. +1 Punkt UND +20 % gegenüber vor ~30 Tagen."""
+    store = load(f"{STORE}/tourn.json", {})
+    day = {}
+    for fmt in TN_FORMATS:
+        try:
+            day[fmt] = goldfish_staples(fmt)
+        except Exception as ex:
+            print(f"Turnierdaten {fmt}: nicht geladen ({ex})")
+    try:
+        day["cedh"] = edhtop16_staples()
+    except Exception as ex:
+        print(f"Turnierdaten cEDH: nicht geladen ({ex})")
+    store[today] = {k: v for k, v in day.items() if v}
+    t = dt.date.fromisoformat(today)
+    store = {d: v for d, v in store.items() if (t - dt.date.fromisoformat(d)).days <= TN_KEEP}
+    save(f"{STORE}/tourn.json", store)
+    print("Turnierdaten: " + ", ".join(f"{TN_LABEL[k]} {len(v)}" for k, v in store[today].items())
+          + f" Karten ({len(store)} Tage gesammelt)")
+
+    def old_day(fmt, back, min_back):
+        ds = [d for d in store if d < today and fmt in store[d]
+              and (t - dt.date.fromisoformat(d)).days >= min_back]
+        if not ds:
+            return None, None
+        target = (t - dt.timedelta(days=back)).isoformat()
+        d = min(ds, key=lambda d: abs((dt.date.fromisoformat(d) - dt.date.fromisoformat(target)).days))
+        return d, store[d][fmt]
+
+    sig = {}
+    for fmt, now in store[today].items():
+        if fmt == "cedh":
+            d, old = old_day(fmt, 30, 21)
+            if not old:
+                continue
+            for n, v in now.items():
+                o = old.get(n)
+                if o is not None and v - o >= 1.0 and v >= o * 1.2:
+                    sig.setdefault(n, []).append({"f": TN_LABEL[fmt], "now": v, "old": o, "d": d})
+        else:
+            d, old = old_day(fmt, 14, 7)
+            if not old:
+                continue
+            for n, v in now.items():
+                o = old.get(n)
+                if (o is not None and v - o >= TN_UP) or (o is None and v >= TN_NEW):
+                    sig.setdefault(n, []).append({"f": TN_LABEL[fmt], "now": v, "old": o, "d": d})
+    first = min(store) if store else today
+    return sig, {"days": len(store), "from": first,
+                 "n": {TN_LABEL[k]: len(v) for k, v in store[today].items()},
+                 "top": {TN_LABEL[k]: sorted(v.items(), key=lambda kv: -kv[1])[:10] for k, v in store[today].items()}}
 
 
 def pick_base(hist, today, days_back):
@@ -616,11 +780,162 @@ def rg_trend(row, today):
     return "flat", weeks
 
 
+SUBTYPE_SPLIT = re.compile(r"\s+—\s+|\s+-\s+")
+
+
+def subtypes(type_line):
+    """Untertypen (z. B. Whale, Kraken) aus der Typzeile, alle Kartenseiten."""
+    out = set()
+    for face in (type_line or "").split(" // "):
+        parts = SUBTYPE_SPLIT.split(face, maxsplit=1)
+        if len(parts) == 2:
+            out.update(w for w in parts[1].split() if w[:1].isupper())
+    return out
+
+
+def word_re(w):
+    """Wort im Regeltext finden, auch in der Mehrzahl (Whale/Whales, Octopus/Octopuses, Elf/Elves)."""
+    w = w.lower()
+    alts = {w, w + "s", w + "es"}
+    if w.endswith("f"):
+        alts.add(w[:-1] + "ves")
+    if w.endswith("y"):
+        alts.add(w[:-1] + "ies")
+    return re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, alts), key=len, reverse=True)) + r")\b")
+
+
+def price_back(cid, day, hist, wk):
+    """CM-Trend und US-Preis einer Karte am Tag 'day' (oder dem letzten Tag davor).
+    Quelle: Tages-Schnappschüsse (8 Tage), sonst Wochen-Schnappschüsse. Liegt 'day' vor allen Daten,
+    zählt der älteste vorhandene Wert. Ergebnis: (eur, usd, benutztes Datum) oder (None, None, None)."""
+    rows = []
+    for d, h in hist.items():
+        r = h.get(cid)
+        if r and r[2]:
+            rows.append((d, r[2], r[0]))
+    for i, d in enumerate(wk.get("d", [])):
+        lst = (wk.get("p") or {}).get(cid) or []
+        r = lst[i] if i < len(lst) else None
+        if r and r[2]:
+            rows.append((d, r[2], r[0]))
+    if not rows:
+        return None, None, None
+    rows.sort()
+    before = [r for r in rows if r[0] <= day]
+    d, e, u = before[-1] if before else rows[0]
+    return e, u, d
+
+
+def spoiler_radar(spoil, oinfo, cards, snap, by_oracle, meta, guide, hist, wk, today):
+    """Spoiler-Radar: In neuen Sets gehäufte Kreaturtypen und Mechaniken -> ältere Commander-Karten damit.
+    Ergebnis: (Karten, Themen)"""
+    if not spoil:
+        return [], []
+    n_all = len(oinfo)
+    sub_cnt, kw_cnt = {}, {}
+    for tl, txt, kws, rd0, nm in oinfo.values():
+        for t in subtypes(tl):
+            sub_cnt[t] = sub_cnt.get(t, 0) + 1
+        for k in kws:
+            kw_cnt[k] = kw_cnt.get(k, 0) + 1
+    groups = {}
+    for x in spoil:
+        groups.setdefault(x["k"], []).append(x)
+    print("Spoiler-Radar Sets: " + "; ".join(f"{k} ({min(x['rd'] for x in v)}): {len({x['o'] for x in v})} Karten"
+                                             for k, v in sorted(groups.items(), key=lambda kv: min(x['rd'] for x in kv[1]))))
+    themes, out, seen = [], [], set()
+    for key, xs in groups.items():
+        rel = min(x["rd"] for x in xs)
+        sets = sorted({x["set"].upper() for x in xs})
+        # nur NEUE Karten zählen (Erstdruck in diesem Set); Nachdrucke im Set -> ältere Karte fällt eher
+        new = {x["o"]: x for x in xs if oinfo.get(x["o"]) and oinfo[x["o"]][3] >= rel}
+        reprinted = {x["o"] for x in xs} - set(new)
+        if len(new) < SR_MIN_SET:
+            continue
+        pv_all = [x["pv"] for x in new.values() if x.get("pv")]
+        for kind, counter, getter in (("typ", sub_cnt, lambda o: subtypes(oinfo[o][0])),
+                                      ("mech", kw_cnt, lambda o: set(oinfo[o][2]))):
+            hits = {}
+            for o in new:
+                for t in getter(o):
+                    hits.setdefault(t, []).append(o)
+            for t, os_ in hits.items():
+                if t.lower() in SR_STOP:
+                    continue
+                base = counter.get(t, 0) - len(os_)
+                if len(os_) < SR_MIN_NEW or base < SR_BASE_MIN or base > SR_BASE_MAX:
+                    continue
+                lift = len(os_) / (max(base, 1) / n_all * len(new))
+                if lift < (SR_MIN_LIFT if kind == "typ" else SR_MIN_LIFT_MECH):
+                    continue
+                rx = word_re(t)
+                payoff = sum(1 for o, v in oinfo.items() if o not in new and v[3] < rel and rx.search(v[1]))
+                if kind == "typ" and payoff < SR_MIN_PAYOFF:
+                    continue   # kein echtes Stammes-Thema (z. B. "Advisor", "Noble")
+                pvs = [new[o]["pv"] for o in os_ if new[o].get("pv")]
+                sd = min(pvs) if pvs else (min(pv_all) if pv_all else
+                                           (dt.date.fromisoformat(rel) - dt.timedelta(days=28)).isoformat())
+                th = {"t": t, "kind": kind, "set": key, "sets": sets, "rel": rel, "sd": sd, "nn": len(os_),
+                      "lift": round(lift, 1), "ex": sorted(new[o]["n"] for o in os_)[:4], "po": payoff}
+                found = []
+                for o, (tl, txt, kws, rd0, nm) in oinfo.items():
+                    if o in new or rd0 >= rel or o not in by_oracle:
+                        continue
+                    named = bool(rx.search(txt))   # nennt den Typ/die Mechanik im Regeltext (belohnt sie)
+                    if not (named or (t in subtypes(tl) if kind == "typ" else t in kws)):
+                        continue
+                    ids = [i for i in by_oracle[o] if snap[i][2]]
+                    if not ids:
+                        continue
+                    normal = ([i for i in ids if not meta[i][2] and meta[i][1] not in RG_SKIP_TYPES]
+                              or [i for i in ids if not meta[i][2]] or ids)   # möglichst normaler Druck (kein Secret Lair/Promo)
+                    rep = min(normal, key=lambda i: snap[i][2])
+                    rank = min((snap[i][4] for i in by_oracle[o] if snap[i][4]), default=None)
+                    if snap[rep][2] < SR_MIN_EUR or not rank or rank > SR_RANK:
+                        continue
+                    found.append((rank, o, rep, named))
+                found.sort(key=lambda f: (not f[3], f[0]))   # Karten, die das Thema belohnen, zuerst
+                th["n"] = len(found)
+                if found:
+                    themes.append(th)
+                for rank, o, rep, named in found[:SR_PER_THEME]:
+                    c = cards[rep]
+                    e = {k: c.get(k) for k in ("n", "s", "r", "o", "sf", "rl", "ed", "img", "rd", "cm")}
+                    now_e, now_u = snap[rep][2], snap[rep][0]
+                    b_e, b_u, bd = price_back(rep, sd, hist, wk)
+                    e.update({"id": rep, "f": False, "eur": now_e, "u": now_u, "rk": rank, "th": t, "tk": kind,
+                              "set": key, "sets": sets, "sd": sd, "rel": rel, "b": b_e, "bd": bd, "ub": b_u,
+                              "ch": pct(now_e, b_e), "uch": pct(now_u, b_u), "nn": len(os_), "ex": th["ex"],
+                              "nm": 1 if named else 0})
+                    if o in reprinted:
+                        e["rp"] = 1    # wird im neuen Set nachgedruckt -> Preis fällt eher
+                    ch, uch = e["ch"] or 0, e["uch"] or 0
+                    # Ampel: rot = wird nachgedruckt oder CM schon +30 %; grün = US steigt, CM noch nicht; sonst gelb
+                    if e.get("rp") or ch >= 0.30:
+                        e["l"] = "r"
+                    elif ch < SR_RISEN and uch >= SR_RISEN:
+                        e["l"] = "g"
+                    else:
+                        e["l"] = "y"
+                    e["up"] = 1 if ch >= SR_RISEN else 0
+                    sales = cm_sales(guide.get(c.get("cmid")), False, True)
+                    if sales:
+                        e["cs"] = sales
+                    if no_sales(guide.get(c.get("cmid")), False):
+                        e["ns"] = 1
+                    k = (o, t, key)
+                    if k not in seen:
+                        seen.add(k)
+                        out.append(e)
+    themes.sort(key=lambda th: (th["sd"], th["nn"]), reverse=True)
+    return out, themes
+
+
 def main():
     today = os.environ.get("TODAY") or dt.date.today().isoformat()
     fx = get_fx()
     path = os.environ.get("BULK_FILE") or download_bulk()
-    cards, snap, by_oracle, meta = parse(path)
+    cards, snap, by_oracle, meta, oinfo, spoil = parse(path, today)
     print(f"{len(snap)} Karten eingelesen, Kurs 1 USD = {fx} EUR")
 
     guide = cm_guide()
@@ -875,6 +1190,25 @@ def main():
     ytl.sort(key=lambda e: (-e["yt"], -(e["ch"] or 0)))
     ytl = ytl[:150]
 
+    # Turniere: Karten, deren Spielrate in Turnieren (cEDH, Standard … Vintage) zulegt – nur Info
+    try:
+        tn, tn_info = tournaments(today)
+    except Exception as ex:
+        print("Turnierdaten übersprungen:", ex)
+        tn, tn_info = {}, {}
+    tnl = []
+    for n, sigs in tn.items():
+        ids = by_name.get(front(n))
+        if not ids:
+            continue
+        with_eur = [i for i in ids if snap[i][2]]
+        rep = min(with_eur, key=lambda i: snap[i][2]) if with_eur else ids[0]
+        e = make(rep, False, base7)
+        e["tn"] = sigs
+        tnl.append(e)
+    tnl.sort(key=lambda e: -max(x["now"] - (x["old"] or 0) for x in e["tn"]))
+    print(f"Turnier-Signale: {len(tnl)} Karten")
+
     # ---------------- CM-Spikes: Spikes direkt aus Cardmarket-Daten ----------------
     snaps = dict(hist)
     snaps[today] = snap
@@ -964,6 +1298,59 @@ def main():
     # ---------------- Reprint-Lücke (langfristige Kandidaten) ----------------
     rg = reprint_gap(cards, snap, meta, by_oracle, guide, today)
     print(f"Reprint-Lücke: {len(rg)} Karten ({sum(e['safe'] for e in rg)} ohne Unsicherheits-Abzeichen)")
+
+    # ---------------- Spoiler-Radar ----------------
+    wk = load(f"{STORE}/weekly.json.gz", {"d": [], "p": {}})
+    try:
+        sr, sr_th = spoiler_radar(spoil, oinfo, cards, snap, by_oracle, meta, guide, hist, wk, today)
+    except Exception as ex:   # ein Fehler hier darf das restliche Tool nie stoppen
+        print("Spoiler-Radar übersprungen:", ex)
+        sr, sr_th = [], []
+    print(f"Spoiler-Radar: {len(spoil)} neue/kommende Karten, {len(sr_th)} Themen, {len(sr)} ältere Karten "
+          f"({sum(1 for e in sr if not e['up'])} noch nicht gestiegen)")
+    for th in sr_th[:15]:
+        print(f"  Thema {th['t']} ({th['kind']}) in {th['set']}: {th['nn']} neue Karten, x{th['lift']}, "
+              f"{th['n']} ältere Karten ({th['po']} belohnen es im Text), gespoilert ab {th['sd']}, z. B. {', '.join(th['ex'])}")
+    # Bilanz Spoiler-Radar: jede Karte (pro Thema) beim ersten Auftauchen merken, nach 7/30/90 Tagen prüfen
+    srlog = load(f"{STORE}/srlog.json", [])
+    known = {(x["o"], x["th"], x["set"]) for x in srlog}
+    for e in sr:
+        if (e["o"], e["th"], e["set"]) not in known:
+            srlog.append({"o": e["o"], "id": e["id"], "n": e["n"], "th": e["th"], "set": e["set"], "d": today,
+                          "p": e["eur"], "u": e["u"], "ch0": e["ch"], "up": e["up"], "rk": e["rk"],
+                          **({"rp": 1} if e.get("rp") else {})})
+    for x in srlog:
+        age = (tday - dt.date.fromisoformat(x["d"])).days
+        s_ = snap.get(x["id"])
+        for n in SR_OUTCOME_DAYS:
+            if age >= n and f"x{n}" not in x and s_:
+                g = guide.get((cards.get(x["id"]) or {}).get("cmid"))
+                x[f"x{n}"] = [s_[2], num(g.get("avg7")) if g else None]
+    srlog = [x for x in srlog if (tday - dt.date.fromisoformat(x["d"])).days <= SR_LOG_KEEP]
+    save(f"{STORE}/srlog.json", srlog)
+
+    def sr_result(x, n):
+        """Netto: Kauf am Merk-Tag zum CM-Trend + Aufschlag + Versand, Verkauf zum Ø 7 Tage (sonst Trend) - Gebühr."""
+        r = x.get(f"x{n}")
+        if not r or not r[0] or not x.get("p"):
+            return None
+        buy = round(x["p"] * (1 + BUY_MARKUP), 2)
+        return r[0] / x["p"] - 1, (r[1] or r[0]) * (1 - CM_FEE) - PACK_EUR - ship_for(buy) - buy
+
+    sr_res = {}
+    for n in SR_OUTCOME_DAYS:
+        rows = []
+        for label, cond in (("Alle", lambda x: True), ("noch nicht gestiegen", lambda x: not x.get("up")),
+                            ("schon gestiegen", lambda x: x.get("up")),
+                            ("Staple", lambda x: x.get("rk") and x["rk"] <= STAPLE_RANK),
+                            ("ab 5 €", lambda x: x["p"] >= 5)):
+            rs = [r for r in (sr_result(x, n) for x in srlog if cond(x)) if r]
+            if rs:
+                rows.append({"g": label, "n": len(rs), "ch": round(median([r[0] for r in rs]), 3),
+                             "up": round(sum(r[0] >= SR_RISEN for r in rs) / len(rs), 3),
+                             "pm": round(median([r[1] for r in rs]), 2),
+                             "win": round(sum(r[1] > 0 for r in rs) / len(rs), 3)})
+        sr_res[n] = rows
 
     dl = []
     mj = mj_series(cards, today, keep={e["id"] for e in rg})
@@ -1078,8 +1465,123 @@ def main():
     print(f"Dauerläufer-Bilanz: {len(dllog)} gemerkt, {pending} noch ohne {DL_OUTCOME_DAYS[0]}-Tage-Ergebnis")
     save(f"{STORE}/dllog.json", dllog)
 
+    # ---------------- Top-Kaufideen: höchstens 20 Karten aus allen Quellen, je mit Grund + Trefferquote ----------------
+    def ca(e):   # Cardmarket zieht am Spike-Tag schon an (stärkstes Merkmal in der Auswertung 06.12.)
+        return (e.get("euch") or 0) > 0 and (e.get("eur") or 0) >= TOP_MIN_EUR
+
+    def gn(e):   # gute Nachzieh-Chance: neuere Karte, großer US/CM-Abstand, Non-Foil, keine RL, kein Buyout
+        y = int((e.get("rd") or "0")[:4] or 0)
+        return (y >= 2020 and not e.get("f") and not e.get("rl") and not e.get("bo") and e.get("new") and e.get("eur")
+                and e["new"] / e["eur"] >= 1.5 and e["eur"] >= TOP_MIN_EUR)
+
+    def spike_stats(cond):
+        rs = []
+        for e in log:
+            if not cond(e):
+                continue
+            for n in (30, 14, 7):
+                r = result(e, n)
+                if r[0] is not None:
+                    rs.append(r[1])
+                    break
+        if not rs:
+            return {"n": 0}
+        return {"n": len(rs), "win": sum(r > 0 for r in rs), "win3": sum(r >= MIN_PROFIT_EUR for r in rs),
+                "pm": round(median(rs), 2)}
+
+    def bilanz_stats(rows, group):
+        r = next((x for x in rows or [] if x["g"] == group), None)
+        return {"n": r["n"], "win": round(r["win"] * r["n"]), "pm": r["pm"]} if r else {"n": 0}
+
+    reasons = {
+        "ca": {"label": "US-Spike, Cardmarket zieht schon an", "src": "Kandidaten", "st": spike_stats(ca),
+               "basis": "eigene Bilanz der US-Spikes (Ergebnis nach 30 Tagen, sonst 14/7)"},
+        "gn": {"label": "US-Spike mit guter Nachzieh-Chance", "src": "Kandidaten", "st": spike_stats(gn),
+               "basis": "eigene Bilanz der US-Spikes (Ergebnis nach 30 Tagen, sonst 14/7)"},
+        "rg": {"label": "Reprint-Lücke (1–2 Jahre halten)", "src": "Reprint-Lücke",
+               "st": bilanz_stats(rg_res.get(182), "ohne Abzeichen"), "basis": "eigene Bilanz nach 6 Monaten",
+               "pre": "Vortest mit US-Preisen: nach 6 Monaten 12 von 18 Fällen mind. +20 %, nach 18–24 Monaten 14 von 18 mind. +50 %"},
+        "sr": {"label": "Spoiler-Radar: passt zu neuem Set, noch nicht gestiegen", "src": "Spoiler-Radar",
+               "st": bilanz_stats(sr_res.get(30), "noch nicht gestiegen"), "basis": "eigene Bilanz nach 30 Tagen"},
+        "dl": {"label": "Dauerläufer (CM steigt seit 90 Tagen stetig)", "src": "Dauerläufer",
+               "st": bilanz_stats(dl_res.get(30), "Non-Foil"), "basis": "eigene Bilanz nach 30 Tagen"},
+    }
+    for k, r in reasons.items():
+        st = r["st"]
+        if st["n"] >= TOP_MIN_N:
+            r["ok"] = st["win"] / st["n"] >= TOP_MIN_WIN and (st.get("pm") or 0) >= 0
+            pm = str(st.get("pm")).replace(".", ",")
+            r["why_ok"] = (f"{st['win']} von {st['n']} mit Gewinn, Gewinn Median {pm} €" + (" – bewährt" if r["ok"] else
+                           f" – fliegt raus (nötig: mind. {round(TOP_MIN_WIN * 100)} % mit Gewinn und Median nicht im Minus)"))
+        elif r.get("pre"):
+            r["ok"] = True
+            r["why_ok"] = "eigene Bilanz noch zu klein – zählt vorerst der Vortest"
+        else:
+            r["ok"] = False
+            r["why_ok"] = f"noch zu wenig Ergebnisse ({st['n']} von mind. {TOP_MIN_N}) – kommt erst danach in die Liste"
+
+    def quote(k):
+        r, st = reasons[k], reasons[k]["st"]
+        if st["n"] >= TOP_MIN_N:
+            return f"Bisher {st['win']} von {st['n']} mit Gewinn ({r['basis']}), Gewinn Median {str(st['pm']).replace('.', ',')} €"
+        return r.get("pre", "")
+
+    ideas = []
+
+    def add(e, k, why, profit):
+        x = dict(e)
+        q = quote(k) or ("Noch keine eigene Bilanz für diesen Grund" if not reasons[k]["st"]["n"] else
+                         f"Bisher {reasons[k]['st']['win']} von {reasons[k]['st']['n']} mit Gewinn – noch nicht bewährt")
+        if not reasons[k]["ok"] and reasons[k]["st"]["n"] >= TOP_MIN_N:
+            q = f"Bisher {reasons[k]['st']['win']} von {reasons[k]['st']['n']} mit Gewinn, Gewinn Median {str(reasons[k]['st']['pm']).replace('.', ',')} € – noch nicht bewährt"
+        x.update({"why": why, "src": reasons[k]["src"], "rk_": k, "q": q, "pp": profit})
+        (ideas if reasons[k]["ok"] else watch_ideas).append(x)
+
+    # Karten je Grund sammeln; bewährte Gründe -> Top-Liste, noch nicht bewährte -> "nur beobachten"
+    pick = {"ca": [], "gn": [], "rg": [], "sr": [], "dl": []}
+    for e in cand:
+        if e.get("f") or e["p"] is None:
+            continue
+        if ca(e):
+            pick["ca"].append(e)
+        elif gn(e):
+            pick["gn"].append(e)
+    watch_ideas = []
+    for k in ("ca", "gn"):
+        for e in sorted(pick[k], key=lambda e: -e["p"])[:TOP_PER_SRC]:
+            up = f"+{round(e['ch'] * 100)} %" if e.get("ch") is not None else "gestiegen"
+            why = (f"US-Preis {up}, Cardmarket zieht schon an ({'+' if (e.get('euch') or 0) >= 0 else ''}{round((e.get('euch') or 0) * 100)} %)."
+                   if k == "ca" else
+                   f"US-Preis {up}; neuere Karte ({(e.get('rd') or '')[:4]}), US-Preis {str(round(e['new'] / e['eur'], 1)).replace('.', ',')}× so hoch wie Cardmarket.")
+            add(e, k, why, e["p"])
+    # Reprint-Lücke: Vortest gilt nur für Masters-Sets/Bonusblätter – Precon-Nachdrucke nur "beobachten"
+    for e in [e for e in rg if e["safe"] and e.get("l") != "r" and e.get("p") is not None][:TOP_PER_SRC]:
+        if "pc" in e["fl"]:
+            x = dict(e)
+            x.update({"why": f"Günstiger Precon-Nachdruck ({e['set']}): {str(e['eur']).replace('.', ',')} € statt im Mittel "
+                             f"{str(e['ol']).replace('.', ',')} € für ältere Drucke.", "src": "Reprint-Lücke", "rk_": "rg",
+                      "q": "Precon-Nachdrucke sind ungetestet – im Vortest erholten sie sich deutlich seltener", "pp": e["p"]})
+            watch_ideas.append(x)
+            continue
+        add(e, "rg", f"Günstiger Nachdruck ({e['set']}): {str(e['eur']).replace('.', ',')} € statt im Mittel "
+                     f"{str(e['ol']).replace('.', ',')} € für ältere Drucke (Lücke {round((1 - e['gap']) * 100)} %).", e["p"])
+    for e in [e for e in sr if not e["up"] and not e.get("rp") and (e.get("eur") or 0) >= TOP_MIN_EUR
+              and (e.get("rk") or 1e9) <= 5000][:TOP_PER_SRC]:
+        add(e, "sr", f"{e['set']} bringt {e['nn']} neue {e['th']}-Karten (gespoilert ab "
+                     f"{'.'.join(reversed(e['sd'].split('-')))}) – diese Karte ist seitdem kaum gestiegen.", None)
+    if reasons["dl"]["ok"]:   # Dauerläufer ohne Bilanz nicht beobachten (zu viele Karten, eigener Tab)
+        for e in [e for e in dl if not e["f"] and e.get("l") != "r"][:TOP_PER_SRC]:
+            add(e, "dl", f"Cardmarket-Preis steigt seit 90 Tagen stetig (+{round(e['ch'] * 100)} %).", None)
+    ideas.sort(key=lambda x: -(x["pp"] if x["pp"] is not None else 0))
+    ideas = ideas[:TOP_MAX]
+    watch_ideas.sort(key=lambda x: -(x["pp"] if x["pp"] is not None else 0))
+    watch_ideas = watch_ideas[:TOP_WATCH]
+    top = {"items": ideas, "watch": watch_ideas, "reasons": {k: {kk: v for kk, v in r.items()} for k, r in reasons.items()},
+           "min_n": TOP_MIN_N, "min_win": TOP_MIN_WIN, "max": TOP_MAX}
+    print(f"Top-Kaufideen: {len(ideas)} Karten, {len(watch_ideas)} zum Beobachten; Gründe: " +
+          "; ".join(f"{k} {'ok' if r['ok'] else 'raus'} ({r['why_ok']})" for k, r in reasons.items()))
+
     # Wochen-Schnappschuss für den Langzeit-Verlauf: {"d": [Daten], "p": {id: [[usd, usd_foil, eur, eur_foil] je Datum]}}
-    wk = load(f"{STORE}/weekly.json.gz", {"d": [], "p": {}})
     if not wk["d"] or (tday - dt.date.fromisoformat(wk["d"][-1])).days >= 7:
         wk["d"].append(today)
         n = len(wk["d"])
@@ -1135,8 +1637,11 @@ def main():
                      "cm_lag": CM_LAG_FACTOR, "cm_follow": CM_FOLLOW, "cm_guide": bool(guide), "staple": STAPLE_RANK},
         "cmlog": cmlog, "cmweek": cm_week,
         "rl_avg": rl_avg, "res": res,
-        "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "hype": hype, "ytl": ytl, "yt_info": yt_info,
+        "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "hype": hype, "ytl": ytl, "yt_info": yt_info, "tnl": tnl, "tn_info": tn_info,
         "rg": rg, "rg_res": rg_res, "rg_logged": len(rglog), "rg_from": min((x["d"] for x in rglog), default=None),
+        "top": top, "sr": sr, "sr_th": sr_th, "sr_res": sr_res, "sr_logged": len(srlog), "sr_from": min((x["d"] for x in srlog), default=None),
+        "sr_set": {"recent": SR_RECENT_DAYS, "min_new": SR_MIN_NEW, "lift": SR_MIN_LIFT, "min_eur": SR_MIN_EUR,
+                   "rank": SR_RANK, "per_theme": SR_PER_THEME, "risen": SR_RISEN},
         "rg_set": {"max_age": RG_MAX_AGE_DAYS, "min_eur": RG_MIN_EUR, "max_gap": RG_MAX_GAP, "target": RG_TARGET,
                    "min_profit": RG_MIN_PROFIT, "rank": RG_RANK, "rank_safe": RG_RANK_SAFE},
     })
