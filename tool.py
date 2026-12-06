@@ -2,7 +2,7 @@
 """
 MTG Spike Tool – alles in einem:
   * Spikes (heute + Verlauf 30 Tage + 7-Tage-Ansicht)
-  * Hype-Radar (steigende Aufmerksamkeit laut EDHREC-Rang, Ampel im Abgleich zum US-Preis)
+  * Hype: Spoiler-Radar, Turnierdaten, YouTube-Erwähnungen
   * Kandidaten (US-Preis steigt, Cardmarket hinkt hinterher, geschätzter Gewinn >= 3 EUR)
   * CM-Spikes (Spikes direkt aus Cardmarket-Preisen, mit US-Vergleich)
   * Daten für Watchlist (prices.json)
@@ -47,9 +47,6 @@ MIN_PROFIT_EUR = 3.0            # Kandidat erst ab 3 EUR geschätztem Netto-Gewi
 BUY_MARKUP = 0.15               # Einkauf realistisch: Cardmarket-Trend + 15 % (Englisch/EX+, Verkäuferland, Zoll)
 # Erwarteter Cardmarket-Preis: EU-Preis VOR dem Spike x (1 + US-Anstieg) – jede Karte mit ihrem eigenen EU/US-Verhältnis
 STAPLE_RANK = 2000              # "Staple": EDHREC-Rang bis 2.000 (nur Abzeichen/Filter, zählt nicht für die Ampel)
-HYPE_MIN_IMPROVE = 0.20         # EDHREC-Rang mind. 20 % besser als vor ~7 Tagen
-HYPE_MIN_PLACES = 200           # ... und mind. 200 Plätze nach vorne
-HYPE_MAX_RANK = 15000           # nur Karten, die schon halbwegs gespielt werden
 # CM-Spikes: Spikes direkt aus den Cardmarket-Preisen (Trend, EUR)
 CM_MIN_EUR = 3.0                # Cardmarket-Preis nach Spike mind. 3 EUR
 CM_MIN_CHANGE = 0.20            # mind. +20 %
@@ -1151,28 +1148,6 @@ def main():
             "kwin": sum(r[1] >= MIN_PROFIT_EUR for r in cand_r),
         }
 
-    # Hype-Radar
-    hype = []
-    if base7:
-        for oid, ids in by_oracle.items():
-            rank_now = snap[ids[0]][4]
-            olds = [base7[i][4] for i in ids if i in base7 and base7[i][4]]
-            if not rank_now or not olds or rank_now > HYPE_MAX_RANK:
-                continue
-            rank_old = olds[0]
-            imp = (rank_old - rank_now) / rank_old
-            if imp < HYPE_MIN_IMPROVE or rank_old - rank_now < HYPE_MIN_PLACES:
-                continue
-            with_eur = [i for i in ids if snap[i][2]]
-            rep = min(with_eur, key=lambda i: snap[i][2]) if with_eur else ids[0]
-            e = make(rep, False, base7)
-            usd_ch = e["ch"]
-            e["l"] = "g" if (usd_ch or 0) >= 0.05 else ("r" if (usd_ch or 0) <= -0.10 else "y")
-            e.update({"rk_old": rank_old, "att": round(imp, 3)})
-            hype.append(e)
-        hype.sort(key=lambda e: -e["att"])
-        hype = hype[:150]
-
     # YouTube-Liste: Karten, die in den letzten Tagen in Videos vorkamen
     by_name = {}
     for oid, ids in by_oracle.items():
@@ -1637,7 +1612,7 @@ def main():
                      "cm_lag": CM_LAG_FACTOR, "cm_follow": CM_FOLLOW, "cm_guide": bool(guide), "staple": STAPLE_RANK},
         "cmlog": cmlog, "cmweek": cm_week,
         "rl_avg": rl_avg, "res": res,
-        "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "hype": hype, "ytl": ytl, "yt_info": yt_info, "tnl": tnl, "tn_info": tn_info,
+        "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "ytl": ytl, "yt_info": yt_info, "tnl": tnl, "tn_info": tn_info,
         "rg": rg, "rg_res": rg_res, "rg_logged": len(rglog), "rg_from": min((x["d"] for x in rglog), default=None),
         "top": top, "sr": sr, "sr_th": sr_th, "sr_res": sr_res, "sr_logged": len(srlog), "sr_from": min((x["d"] for x in srlog), default=None),
         "sr_set": {"recent": SR_RECENT_DAYS, "min_new": SR_MIN_NEW, "lift": SR_MIN_LIFT, "min_eur": SR_MIN_EUR,
@@ -1646,7 +1621,7 @@ def main():
                    "min_profit": RG_MIN_PROFIT, "rank": RG_RANK, "rank_safe": RG_RANK_SAFE},
     })
     print(f"Spikes heute: {len(today_spikes)}, 7 Tage: {len(week)}, Kandidaten: {len(cand)}, "
-          f"Hype: {len(hype)}, YouTube: {len(ytl)}")
+          f"YouTube: {len(ytl)}")
 
 
 if __name__ == "__main__":
