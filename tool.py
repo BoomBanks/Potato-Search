@@ -83,10 +83,17 @@ YT_CHANNELS = [
     "@commandcast",                  # The Command Zone
     "UCTp-iVOtTrKau0skmfZlo5Q",      # Alpha Investments (MTG-Finanz)
     "UC8ZGymAvfP97qJabgqUkz4A",      # Magic: The Gathering (offiziell, Vorschauen/Spoiler)
-    "UCApiDwDpn_JpzRGLZKrdr1g",      # EDHRECast (Commander)
-    "UCVmqfvWsKeFaMGY68CbcVVQ",      # TCGplayer
+    "@TCGplayer",                    # alte Kanal-ID zeigte auf einen falschen Kanal
+    "@sbmtg",                        # Strictly Better MtG
+    "@jimdavismtg",                  # Jim Davis
+    "@BoshNRoll",
+    "@MTGMOXMAN",                    # MTG MOX MAN (Name geschätzt – Kanalliste im Tab prüfen)
+    "@HeroesandLegendsMTG",          # Heroes and Legends MTG (Name geschätzt)
+    "@VintageMagic",                 # Vintage Magic / Daniel Chang (Name geschätzt)
+    "@MagicAids",                    # Magic Aids (Name geschätzt)
 ]
 YT_DAYS = 7                     # Erwähnungen der letzten 7 Tage zählen
+YT_STALE_DAYS = 30              # Kanal ohne neues Video seit so vielen Tagen -> Hinweis im Tab
 YT_DESC_CHARS = 400             # nur den Anfang der Videobeschreibung durchsuchen (weniger Fehltreffer)
 # -----------------------------------------------------------------
 
@@ -405,17 +412,23 @@ def youtube(names, today):
     """Sammelt Videos der Kanäle und zählt, in wie vielen Videos (7 Tage) eine Karte erwähnt wird."""
     store = load(f"{STORE}/yt.json", {})
     cache, videos = store.get("ids", {}), store.get("videos", {})
-    ok, bad = [], []
+    ok, bad, chans = [], [], []
     for h in YT_CHANNELS:
         cid = yt_resolve(h, cache)
         if not cid:
             bad.append(h)
             continue
         try:
-            for v in yt_videos(cid):
+            vids = yt_videos(cid)
+            for v in vids:
                 if v["v"]:
                     videos[v["v"]] = v
             ok.append(h)
+            # Kontrolle: welcher Kanal steckt wirklich dahinter, wann kam das letzte Video?
+            last = max((v["d"] for v in vids if v.get("d")), default="")
+            age = (dt.date.fromisoformat(today) - dt.date.fromisoformat(last)).days if last else None
+            chans.append({"h": h, "n": vids[0]["ch"] if vids else "", "last": last, "age": age,
+                          "stale": age is None or age > YT_STALE_DAYS})
         except Exception as ex:
             print(f"YouTube {h}: Video-Liste nicht ladbar ({ex})")
             cache.pop(h, None)   # gespeicherte ID evtl. veraltet -> beim nächsten Lauf neu suchen
@@ -430,7 +443,10 @@ def youtube(names, today):
                                            "ch": v["ch"], "d": v["d"]})
     save(f"{STORE}/yt.json", {"ids": cache, "videos": videos})
     print(f"YouTube: {len(ok)} Kanäle ok, nicht erreichbar: {bad or '-'}; {len(videos)} Videos, {len(hits)} Karten erwähnt")
-    return hits, {"ok": ok, "bad": bad, "videos": len(videos)}
+    for c in chans:
+        if c["stale"]:
+            print(f"YouTube {c['h']} ({c['n']}): kein Video seit {c['age']} Tagen")
+    return hits, {"ok": ok, "bad": bad, "videos": len(videos), "chans": chans, "stale_days": YT_STALE_DAYS}
 
 
 def pick_base(hist, today, days_back):

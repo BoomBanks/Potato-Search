@@ -433,7 +433,7 @@ function renderHype() {
   if (hypeView === "yt") {
     const i = D.yt_info || {ok: [], bad: [], videos: 0};
     return seg + filterBar() + `<div class="note">Karten, die in den letzten 7 Tagen in Videos von MTG-Kanälen vorkamen (Titel und Beschreibung), sortiert nach Anzahl der Videos. Die Videos sind direkt verlinkt.
-      <details><summary>Durchsuchte Kanäle</summary>${i.ok.length} Kanäle, ${i.videos} Videos.${i.bad.length ? `<br>Nicht erreichbar: ${esc(i.bad.join(", "))}` : ""}<br>Achtung: Wird eine Karte nur in einer langen Liste erwähnt, kann der Treffer zufällig sein – Video kurz ansehen.</details></div>` +
+      <details><summary>Durchsuchte Kanäle${(i.chans || []).some(c => c.stale) ? " ⚠️" : ""}</summary>${i.ok.length} Kanäle, ${i.videos} Videos.${(i.chans || []).map(c => `<br>${c.stale ? "⚠️ " : "✓ "}${esc(c.h)} → ${esc(c.n || "?")} · ${c.last ? `letztes Video ${esc(c.last.split("-").reverse().join("."))}` : "keine Videos"}${c.stale && c.age != null ? ` (seit ${c.age} Tagen kein Video)` : ""}`).join("")}${i.bad.length ? `<br>Nicht erreichbar: ${esc(i.bad.join(", "))}` : ""}<br>Achtung: Wird eine Karte nur in einer langen Liste erwähnt, kann der Treffer zufällig sein – Video kurz ansehen.</details></div>` +
       list(filt(D.ytl || []), {ytl: true, buy: true, empty: D.ytl ? "Keine Karten in aktuellen Videos gefunden." : "YouTube-Daten kommen mit dem nächsten Update."});
   }
   return seg + filterBar() + startHint() + `<div class="note">Karten, deren Beliebtheit auf EDHREC (Commander) in ca. 7 Tagen deutlich gestiegen ist. Nur zur Info – zählt nicht mehr für die Ampel, weil sich das Signal in der Auswertung als schwach gezeigt hat.<br>
