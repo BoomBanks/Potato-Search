@@ -83,12 +83,12 @@ YT_CHANNELS = [
     "@commandcast",                  # The Command Zone
     "UCTp-iVOtTrKau0skmfZlo5Q",      # Alpha Investments (MTG-Finanz)
     "UC8ZGymAvfP97qJabgqUkz4A",      # Magic: The Gathering (offiziell, Vorschauen/Spoiler)
-    "@TCGplayer",                    # alte Kanal-ID zeigte auf einen falschen Kanal
+    "@tcgplayerofficial",            # TCGplayer (alter Kanal ist jetzt "TCGplayer Archive")
     "@sbmtg",                        # Strictly Better MtG
     "@jimdavismtg",                  # Jim Davis
     "@BoshNRoll",
     "@MTGMOXMAN",                    # MTG MOX MAN (Name geschätzt – Kanalliste im Tab prüfen)
-    "@HeroesandLegendsMTG",          # Heroes and Legends MTG (Name geschätzt)
+    "UCXHeKSasBxxFIDTFSnvPWyw",      # Heroes and Legends MTG (@HeroesandLegendsMTG1)
     "@VintageMagic",                 # Vintage Magic / Daniel Chang (Name geschätzt)
     "@MagicAids",                    # Magic Aids (Name geschätzt)
 ]
