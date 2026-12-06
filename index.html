@@ -232,12 +232,12 @@ function cmSearch(name) {
 // Höchster Einkaufspreis auf Cardmarket, bei dem nach Gebühren und Kosten noch das Gewinnziel bleibt
 function ship() {
   const s = (D && D.settings) || {};
-  return {low: s.ship_low ?? 2, high: s.ship_high ?? 15.49, limit: s.ship_limit ?? 25};
+  return {low: s.ship_low ?? 1.5, high: s.ship_high ?? 5, limit: s.ship_limit ?? 25};
 }
 function shipFor(price) { const v = ship(); return price >= v.limit ? v.high : v.low; }
 // tgt = erwarteter Cardmarket-Verkaufspreis (EU-Preis vor dem Spike x US-Anstieg, kommt aus dem Tool)
-// erwarteter Verkaufserlös nach Gebühr (ohne Einkauf und Versand)
-function netSale(tgt) { return tgt * (1 - D.settings.fee); }
+// erwarteter Verkaufserlös nach Gebühr und Verpackung (ohne Einkauf und Versand)
+function netSale(tgt) { return tgt * (1 - D.settings.fee) - (D.settings.pack ?? 0.5); }
 // Max. gesamt = was du insgesamt (Karte + Versand) höchstens zahlen darfst, damit das Gewinnziel bleibt
 function maxTotal(tgt) { return !D || !tgt ? null : +(netSale(tgt) - D.settings.min_profit).toFixed(2); }
 function realProfit(tgt, total) {
@@ -364,7 +364,7 @@ function dlResult() {
     <tr><td></td><td>n</td><td>CM</td><td>↑</td><td>Gewinn</td><td>✓</td></tr>
     ${r[n].map(x => `<tr><td>${esc(x.g)}</td><td>${x.n}</td><td>${pc(x.ch)}</td><td>${Math.round(x.up * 100)} %</td><td><b class="${x.pm > 0 ? "up" : "down"}">${eur(x.pm)}</b></td><td>${Math.round(x.win * 100)} %</td></tr>`).join("")}</table>`).join("<br>");
   return `<details class="note"><summary>📊 Bilanz: Lohnt sich das?</summary>Das Tool merkt sich jede Karte am ersten Tag, an dem sie Dauerläufer ist (bisher ${DL.logged.toLocaleString("de-DE")} Karten seit ${first ? first.toLocaleDateString("de-AT") : "–"}), und prüft nach 30, 60 und 90 Tagen, was daraus geworden ist.<br>
-    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${fee} % Gebühr − Versand beim Einkauf − Einkauf (CM-Preis am Merk-Tag + ${mk} %). Pro Karte, ohne geteilten Versand.<br>
+    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${fee} % Gebühr − ${eur(DL.pack ?? 0.5)} Verpackung − Versand beim Einkauf − Einkauf (CM-Preis am Merk-Tag + ${mk} %). Pro Karte, ohne geteilten Versand.<br>
     ${tables ? `<span class="meta">n = Karten · CM = Preis-Änderung (Median) · ↑ = Anteil gestiegen · Gewinn = netto pro Karte (Median) · ✓ = Anteil mit Gewinn</span><br>` + tables : `<i>Erste Ergebnisse ab ca. ${due}.</i>`}</details>`;
 }
 
@@ -463,7 +463,7 @@ function renderCand() {
   const sw = `<div class="seg"><button data-candv="short" class="${candView === "short" ? "on" : ""}">Kurzfristig</button><button data-candv="long" class="${candView === "long" ? "on" : ""}">Langfristig – Reprint-Lücke${D.rg ? ` (${D.rg.length})` : ""}</button></div>`;
   if (candView === "long") return sw + renderRG();
   return sw + filterBar() + startHint() + `<div class="note">Kaufchancen: US-Preis steigt, Cardmarket hinkt hinterher, Ampel nicht rot (ein roter Spike zählt, wenn der US-Preis mind. ${s.hold_days ?? 3} Tage hält) und geschätzter Gewinn mind. ${eur(s.min_profit)}.
-    <details><summary>Wie wird geschätzt?</summary>Erwarteter Cardmarket-Preis = Cardmarket-Normalpreis (Ø der Verkäufe der letzten 30 Tage, sonst der Trend <b>vor</b> dem Spike) × US-Anstieg (steigt US um 30 %, rechnet das Tool mit +30 % auf den bisherigen EU-Preis). So zählt jede Karte mit ihrem eigenen EU/US-Abstand. Einkauf = Cardmarket-Trend + ${Math.round((s.markup ?? 0.15) * 100)} % (Englisch ab Excellent, Verkäuferland, Zoll). Vom erwarteten Preis gehen ${Math.round(s.fee * 100)} % Gebühr und der Versand beim Einkauf ab (${eur(ship().low)} unter ${eur(ship().limit)}, ${eur(ship().high)} ab ${eur(ship().limit)}), minus der Einkauf. Kaufst du mehrere Karten beim selben Verkäufer, teilt sich der Versand – dann ist die Rechnung vorsichtig.<br><b>Max. gesamt</b> = was du insgesamt (Karte + Versand, wie im Warenkorb) höchstens zahlen darfst, damit dir mind. ${eur(s.min_profit)} Gewinn bleiben. Bei mehreren Karten vom selben Verkäufer: die Werte zusammenzählen und mit dem Warenkorb vergleichen. Nur eine Schätzung – Grund des Spikes immer prüfen!</details></div>` + resultNote() +
+    <details><summary>Wie wird geschätzt?</summary>Erwarteter Cardmarket-Preis = Cardmarket-Normalpreis (Ø der Verkäufe der letzten 30 Tage, sonst der Trend <b>vor</b> dem Spike) × US-Anstieg (steigt US um 30 %, rechnet das Tool mit +30 % auf den bisherigen EU-Preis). So zählt jede Karte mit ihrem eigenen EU/US-Abstand. Einkauf = Cardmarket-Trend + ${Math.round((s.markup ?? 0.15) * 100)} % (Englisch ab Excellent, Verkäuferland, Zoll). Vom erwarteten Preis gehen ${Math.round(s.fee * 100)} % Gebühr, ${eur(s.pack ?? 0.5)} Verpackung und der Versand beim Einkauf ab (${eur(ship().low)} unter ${eur(ship().limit)}, ${eur(ship().high)} ab ${eur(ship().limit)}), minus der Einkauf. Kaufst du mehrere Karten beim selben Verkäufer, teilt sich der Versand – dann ist die Rechnung vorsichtig.<br><b>Max. gesamt</b> = was du insgesamt (Karte + Versand, wie im Warenkorb) höchstens zahlen darfst, damit dir mind. ${eur(s.min_profit)} Gewinn bleiben. Bei mehreren Karten vom selben Verkäufer: die Werte zusammenzählen und mit dem Warenkorb vergleichen. Nur eine Schätzung – Grund des Spikes immer prüfen!</details></div>` + resultNote() +
     list(filt(D.cand), {buy: true, empty: "Heute keine Kandidaten."});
 }
 
@@ -477,7 +477,7 @@ function renderRG() {
   return filterBar() + `<div class="seg f"><span>Weniger gespielt / öfter nachgedruckt / Sammlerware:</span>${b("all", "Anzeigen")}${b("safe", "Ausblenden")}</div>
     <details class="note"><summary>Was zeigt dieser Bereich? (${D.rg.length} Karten, angezeigt ${items.length})</summary>Langfristige Kaufideen (Haltedauer eher 1–2 Jahre): Ein viel gespielter Commander-Staple wurde in den letzten ${Math.round((s.max_age ?? 365) / 30.4)} Monaten in einem <b>Masters-Set</b>, einem <b>Bonusblatt</b> oder einem <b>Commander-Deck</b> nachgedruckt, und der neue Druck kostet auf Cardmarket höchstens ${Math.round((s.max_gap ?? 0.7) * 100)} % der älteren Drucke. Solche Lücken haben sich früher oft wieder geschlossen (Auswertung von 18 Fällen: nach 18–24 Monaten 14 mit mind. +50 %). Normale Sets wie Modern Horizons zählen nicht – dort fielen die Preise oft weiter.<br>
     Regeln: neuer Druck ab ${eur(s.min_eur ?? 5)}, EDHREC-Platz bis ${(s.rank ?? 5000).toLocaleString("de-DE")}, Gewinn-Schätzung mind. ${eur(s.min_profit ?? 3)}. Ältere Drucke = der günstigste normale Druck pro Set (ohne Promos, Secret Lair, Showcase, randlose Versionen und „The List“), davon der mittlere Wert.<br>
-    <b>Gewinn-Schätzung</b> = Ziel (${Math.round((s.target ?? 0.7) * 100)} % der alten Drucke) − ${Math.round(D.settings.fee * 100)} % Gebühr − Einkauf (Trend + ${Math.round((D.settings.markup ?? 0.15) * 100)} %). <b>Ohne Versand</b>, weil du solche Karten eher gesammelt bei großen Shops kaufst.<br>
+    <b>Gewinn-Schätzung</b> = Ziel (${Math.round((s.target ?? 0.7) * 100)} % der alten Drucke) − ${Math.round(D.settings.fee * 100)} % Gebühr − ${eur(D.settings.pack ?? 0.5)} Verpackung − Versand beim Einkauf (${eur(ship().low)} unter ${eur(ship().limit)}, sonst ${eur(ship().high)}) − Einkauf (Trend + ${Math.round((D.settings.markup ?? 0.15) * 100)} %).<br>
     Ampel: <span class="dot l-g"></span>Preis stabil oder steigt wieder · <span class="dot l-y"></span>noch zu neu · <span class="dot l-r"></span>fällt noch.<br>
     Abzeichen mit Vorsicht: <b>Precon – ungetestet</b> (Nachdrucke aus Commander-Decks erholten sich früher deutlich seltener), <b>weniger gespielt</b>, <b>schon öfter nachgedruckt</b>, <b>Sammlerware</b>. Keine Garantie – die Kaufentscheidung liegt bei dir.</details>`
     + rgResult() + list(items, {rg: true, buy: true, empty: "Keine Karten mit diesen Filtern."});
@@ -490,7 +490,7 @@ function rgResult() {
     <tr><td></td><td>n</td><td>CM</td><td>↑</td><td>Gewinn</td><td>✓</td></tr>
     ${r[n].map(x => `<tr><td>${esc(x.g)}</td><td>${x.n}</td><td>${pc(x.ch)}</td><td>${Math.round(x.up * 100)} %</td><td><b class="${x.pm > 0 ? "up" : "down"}">${eur(x.pm)}</b></td><td>${Math.round(x.win * 100)} %</td></tr>`).join("")}</table>`).join("<br>");
   return `<details class="note"><summary>📊 Bilanz: Lohnt sich das?</summary>Das Tool merkt sich jede Karte am ersten Tag in dieser Liste (bisher ${(D.rg_logged || 0).toLocaleString("de-DE")} seit ${first ? first.toLocaleDateString("de-AT") : "–"}) mit ihrem Preis und prüft nach 6, 12 und 24 Monaten, was daraus geworden ist – getrennt für Karten mit und ohne Unsicherheits-Abzeichen.<br>
-    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${Math.round(D.settings.fee * 100)} % Gebühr − Einkauf (Preis am Merk-Tag + ${Math.round((D.settings.markup ?? 0.15) * 100)} %), ohne Versand.<br>
+    <b>Gewinn</b> = Verkauf zum Ø der CM-Verkäufe der letzten 7 Tage (sonst Trend) − ${Math.round(D.settings.fee * 100)} % Gebühr − ${eur(D.settings.pack ?? 0.5)} Verpackung − Versand beim Einkauf − Einkauf (Preis am Merk-Tag + ${Math.round((D.settings.markup ?? 0.15) * 100)} %).<br>
     ${tables ? `<span class="meta">n = Karten · CM = Preis-Änderung (Median) · ↑ = Anteil gestiegen · Gewinn = netto pro Karte (Median) · ✓ = Anteil mit Gewinn</span><br>` + tables : `<i>Erste Ergebnisse ab ca. ${due}.</i>`}</details>`;
 }
 

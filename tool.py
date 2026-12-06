@@ -38,9 +38,10 @@ SPIKELOG_DAYS = 90              # Spike-Verlauf wird 90 Tage aufbewahrt (für di
 LOG_SHOW_DAYS = 30              # ... auf der Webseite werden davon die letzten 30 Tage gezeigt
 OUTCOME_DAYS = (7, 14, 30)      # Ergebnis-Archiv: Preise X Tage nach dem Spike festhalten
 CM_FEE = 0.05                   # Cardmarket-Verkaufsgebühr (ca. 5 %)
-SHIP_LOW_EUR = 2.00             # Versand beim Einkauf, Karte unter der Grenze (Durchschnitt)
-SHIP_HIGH_EUR = 15.49           # Versand ab der Grenze (versichert, z. B. aus Deutschland)
+SHIP_LOW_EUR = 1.50             # Versand beim Einkauf, Karte unter der Grenze (normaler Brief, Pauschale)
+SHIP_HIGH_EUR = 5.00            # Versand ab der Grenze (Einschreiben, ab 25 EUR Pflicht; Pauschale, leicht aufgerundet)
 SHIP_LIMIT_EUR = 25.0           # ab diesem Kartenpreis gilt der teure Versand
+PACK_EUR = 0.50                 # Verpackung beim eigenen Verkauf (Hülle, Toploader, Kuvert) pro Karte
 MIN_PROFIT_EUR = 3.0            # Kandidat erst ab 3 EUR geschätztem Netto-Gewinn
 BUY_MARKUP = 0.15               # Einkauf realistisch: Cardmarket-Trend + 15 % (Englisch/EX+, Verkäuferland, Zoll)
 # Erwarteter Cardmarket-Preis: EU-Preis VOR dem Spike x (1 + US-Anstieg) – jede Karte mit ihrem eigenen EU/US-Verhältnis
@@ -513,7 +514,7 @@ def estimate(eur_now, eur_old, usd_new, usd_old, fx, normal=None):
     target = round(min(target, max(eur_old, usd_new * fx)), 2)
     buy = round(eur_now * (1 + BUY_MARKUP), 2)
     ship = ship_for(buy)
-    return target, buy, ship, round(target * (1 - CM_FEE) - ship - buy, 2)
+    return target, buy, ship, round(target * (1 - CM_FEE) - PACK_EUR - ship - buy, 2)
 
 
 def median(vals):
@@ -561,7 +562,8 @@ def reprint_gap(cards, snap, meta, by_oracle, guide, today):
         old = median(list(per_set.values()))
         gap = new / old
         target = round(old * RG_TARGET, 2)
-        profit = round(target * (1 - CM_FEE) - new * (1 + BUY_MARKUP), 2)
+        rg_buy = new * (1 + BUY_MARKUP)
+        profit = round(target * (1 - CM_FEE) - PACK_EUR - ship_for(rg_buy) - rg_buy, 2)
         if gap > RG_MAX_GAP or profit < RG_MIN_PROFIT:
             continue
         cut = (dt.date.fromisoformat(newest_rd) - dt.timedelta(days=RG_RECENT_DAYS)).isoformat()
@@ -814,9 +816,9 @@ def main():
         if not x or not x[1] or not e.get("eur"):
             return None, None
         buy = e.get("bp") or round(e["eur"] * (1 + BUY_MARKUP), 2)
-        ship = e.get("sh") or ship_for(buy)
+        ship = ship_for(buy)   # immer mit den aktuellen Versand-Pauschalen rechnen
         sell = (x[2] if len(x) > 2 else None) or x[1]
-        return round(x[1] / e["eur"] - 1, 3), round(sell * (1 - CM_FEE) - ship - buy, 2)
+        return round(x[1] / e["eur"] - 1, 3), round(sell * (1 - CM_FEE) - PACK_EUR - ship - buy, 2)
 
     res = {}
     for n in OUTCOME_DAYS:
@@ -994,7 +996,8 @@ def main():
                 r = x.get(f"x{n}")
                 if cond(x) and r and r[0] and x.get("p"):
                     sell = r[1] or r[0]
-                    rs.append((r[0] / x["p"] - 1, sell * (1 - CM_FEE) - x["p"] * (1 + BUY_MARKUP)))
+                    rb = x["p"] * (1 + BUY_MARKUP)
+                    rs.append((r[0] / x["p"] - 1, sell * (1 - CM_FEE) - PACK_EUR - ship_for(rb) - rb))
             if rs:
                 rows.append({"g": label, "n": len(rs), "ch": round(median([r[0] for r in rs]), 3),
                              "up": round(sum(r[0] > 0 for r in rs) / len(rs), 3),
@@ -1053,7 +1056,7 @@ def main():
             return None
         buy = round(x["p"] * (1 + BUY_MARKUP), 2)
         sell = r[1] or r[0]
-        return r[0] / x["p"] - 1, sell * (1 - CM_FEE) - ship_for(buy) - buy
+        return r[0] / x["p"] - 1, sell * (1 - CM_FEE) - PACK_EUR - ship_for(buy) - buy
 
     groups = [("Alle", lambda x: True), ("Non-Foil", lambda x: not x["f"]), ("Foil", lambda x: x["f"]),
               ("ruhig (+10–30 %)", lambda x: x["ch"] <= 0.30), ("stark (über +30 %)", lambda x: x["ch"] > 0.30),
@@ -1117,12 +1120,12 @@ def main():
                                           "max_jump": DL_MAX_JUMP, "us_up": DL_US_UP, "us_down": DL_US_DOWN},
                              "weeks": len(wk["d"]), "week_from": wk["d"][0] if wk["d"] else None,
                              "res": dl_res, "logged": len(dllog), "log_from": min((x["d"] for x in dllog), default=None),
-                             "markup": BUY_MARKUP, "fee": CM_FEE})
+                             "markup": BUY_MARKUP, "fee": CM_FEE, "pack": PACK_EUR})
     save(f"{SITE}/data.json", {
         "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
         "today": today, "base1": d1, "base7": d7, "days": len(hist), "fx": fx,
         "settings": {"min_usd": MIN_PRICE_USD, "min_change": MIN_CHANGE, "fee": CM_FEE,
-                     "ship_low": SHIP_LOW_EUR, "ship_high": SHIP_HIGH_EUR, "ship_limit": SHIP_LIMIT_EUR, "min_profit": MIN_PROFIT_EUR, "markup": BUY_MARKUP,
+                     "ship_low": SHIP_LOW_EUR, "ship_high": SHIP_HIGH_EUR, "ship_limit": SHIP_LIMIT_EUR, "pack": PACK_EUR, "min_profit": MIN_PROFIT_EUR, "markup": BUY_MARKUP,
                      "rl_min_usd": RL_MIN_PRICE_USD, "rl_min_change": RL_MIN_CHANGE,
                      "rl_min_abs": RL_MIN_ABS_USD, "rl_week_extra": RL_WEEK_EXTRA,
                      "cm_min_eur": CM_MIN_EUR, "cm_min_change": CM_MIN_CHANGE, "cm_rl_min_eur": CM_RL_MIN_EUR,
