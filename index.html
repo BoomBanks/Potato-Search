@@ -76,6 +76,18 @@ details.flt{margin:4px 0}
 details.flt summary{color:var(--fg);padding:4px 0}
 .sig{background:var(--acc);color:#fff}
 .own{background:#e7a600;color:#1b1b1d}
+.lookbtn{float:right;margin-right:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;border-radius:20px;padding:4px 10px;font-size:14px;font-family:inherit;font-weight:600}
+.lookbtn.on{background:none;color:var(--acc)}
+.lsugg button{font-size:14px;padding:6px 10px}
+.lk{display:block}
+.lkgrid{display:flex;gap:10px;margin-top:8px}
+.lkimg{width:110px;height:auto;border-radius:6px;flex:none}
+.lkgrid select{font:inherit;font-size:14px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;margin:3px 0 6px}
+.lkgrid label{display:block}
+.lkr{margin:4px 0 6px;padding-left:20px;font-size:14px}.lkr li{margin:3px 0}
+.lkin{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0}
+.lkin label{display:flex;flex-direction:column;gap:3px}
+.lkc td:not(:first-child){white-space:nowrap;text-align:right}
 .dlr{font-size:11.5px}.dlr td{padding:5px 3px}.dlr td:first-child{white-space:normal}.dlr td:not(:first-child){white-space:nowrap;text-align:right}
 .kg{background:var(--y);color:#1b1b1d}
 .spark{display:block;margin-top:4px}
@@ -85,6 +97,7 @@ details.flt summary{color:var(--fg);padding:4px 0}
 <body>
 <header>
   <button class="theme" id="theme" title="Hell / Dunkel umschalten"></button>
+  <button class="lookbtn" id="lookbtn">🔎 Karte prüfen</button>
   <h1>MTG Spike Tool</h1>
   <div class="sub" id="upd">Lade Daten …</div>
 </header>
@@ -368,6 +381,7 @@ function cardHTML(e, opt = {}) {
         <a href="${newsLink(e.n)}" target="_blank" rel="noopener">Warum? (News)</a>
         <a href="${redditLink(e.n)}" target="_blank" rel="noopener">Reddit</a>
         <a href="${ytLink(e.n)}" target="_blank" rel="noopener">YouTube</a>
+        <button data-look="${esc(e.id)}" data-lfoilx="${e.f ? 1 : 0}">🔎 Prüfen</button>
         ${opt.buy ? `<button data-buy="${esc(e.n)}" data-key="${esc(rk)}" data-price="${(opt.cm && !opt.dl ? (e.nw ?? e.new) : e.eur) ?? ""}">+ Kaufliste</button>` : ""}
       </div>
     </div></div>`;
@@ -623,7 +637,8 @@ async function renderWatch() {
       <div class="links"><a href="${cmSearch(w.n)}" target="_blank" rel="noopener">Cardmarket</a>
       <a href="https://scryfall.com/search?q=${encodeURIComponent('!"' + w.n + '"')}" target="_blank" rel="noopener">Scryfall</a>
       <a href="${esc(stocksLink(w.n, w.s))}" target="_blank" rel="noopener">MTGStocks</a>
-      <a href="${newsLink(w.n)}" target="_blank" rel="noopener">News</a></div>
+      <a href="${newsLink(w.n)}" target="_blank" rel="noopener">News</a>
+      <button data-look="${esc(id)}">🔎 Prüfen</button></div>
     </div></div>`;
   }).join("");
 }
@@ -666,8 +681,307 @@ function renderLedger(prefill = {}) {
 
 const num = v => { const n = parseFloat(String(v ?? "").replace(",", ".")); return isNaN(n) ? null : n; };
 
+// ---------------- 🔎 Karte prüfen: beliebige Karte suchen -> Ampel, Fakten, Gewinnrechnung ----------------
+// Live von Scryfall: Namensvorschläge, alle Drucke, aktuelle Preise. Aus dem täglichen Lauf: look/<x>.json
+// (CM-Verkäufe Ø, Verlauf 30/90 Tage, Höchstwert 90 Tage) und look/tn.json (Turnier-Spielraten).
+const LK = {q: "", sugg: [], prints: [], id: null, foil: false, buy: null, n: store.get("lookN", 1) || 1, loading: false, err: ""};
+const LOOKC = {};
+let TNR = null, lkTimer = null, lkSeq = 0;
+const LK_SKIP = new Set(["promo", "memorabilia", "funny", "token", "minigame", "treasure_chest", "alchemy", "vanguard"]);
+const LK_FX = new Set(["showcase", "extendedart", "etched", "inverted", "shatteredglass", "fullart"]);
+const lkSpecial = p => !!(p.promo || p.border_color === "borderless" || p.full_art || p.variation || (p.frame_effects || []).some(x => LK_FX.has(x)));
+const lkNum = v => { const n = parseFloat(v); return isNaN(n) || n <= 0 ? null : n; };
+const lkDays = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+const lkToday = () => D?.today || new Date().toISOString().slice(0, 10);
+const lkSet = () => Object.assign({fee: 0.05, pack: 0.5, ship_low: 1.5, ship_high: 5, ship_limit: 25, min_profit: 3, markup: 0.15}, D?.settings || {});
+const pcTxt = v => v == null ? "" : (v >= 0 ? "+" : "−") + Math.abs(Math.round(v * 100)) + " %";
+
+async function sfGet(path) {
+  const r = await fetch("https://api.scryfall.com" + path, {headers: {Accept: "application/json"}});
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("Scryfall " + r.status);
+  return r.json();
+}
+async function lookShard(id) {
+  const k = String(id)[0];
+  if (!(k in LOOKC)) { try { LOOKC[k] = await (await fetch(`look/${k}.json?` + (D?.today || Date.now()))).json(); } catch { LOOKC[k] = null; } }
+  return LOOKC[k];
+}
+async function lookSuggest() {
+  const q = LK.q.trim(), my = ++lkSeq;
+  if (q.length < 2) { LK.sugg = []; lookSuggDraw(); return; }
+  try {
+    const j = await sfGet("/cards/autocomplete?q=" + encodeURIComponent(q));
+    if (my !== lkSeq) return;
+    LK.sugg = (j?.data || []).slice(0, 12);
+    LK.err = "";
+  } catch { if (my === lkSeq) { LK.sugg = []; LK.err = "Scryfall ist gerade nicht erreichbar – bitte gleich nochmal versuchen."; } }
+  lookSuggDraw();
+}
+function lookSuggDraw() {
+  const el = $("#lsugg");
+  if (!el) return;
+  el.innerHTML = (LK.err && !LK.sugg.length ? `<div class="row meta">${esc(LK.err)}</div>` : "")
+    + (LK.sugg.length ? `<div class="links lsugg">${LK.sugg.map(n => `<button data-lpick="${esc(n)}">${esc(n)}</button>`).join("")}</div>`
+      : LK.typing && LK.q.trim().length >= 2 && !LK.err ? `<div class="row meta">Keine passende Karte (Name auf Englisch eingeben).</div>` : "");
+}
+// Karte öffnen: per Name (Vorschlag) oder per Scryfall-ID (🔎 bei einer Karte in den Listen)
+async function lookOpen(name, id, foil) {
+  LK.loading = true; LK.err = ""; LK.sugg = []; LK.buy = null; LK.typing = false; lkSeq++;
+  tab = "look"; render();
+  try {
+    if (!name && id) { const c = await sfGet("/cards/" + encodeURIComponent(id)); name = c?.name; }
+    if (!name) throw new Error("Karte nicht gefunden");
+    let page = await sfGet("/cards/search?unique=prints&order=released&dir=desc&q=" + encodeURIComponent(`!"${name}" game:paper`));
+    let prints = [...(page?.data || [])];
+    for (let i = 0; i < 4 && page?.has_more && page.next_page; i++) {
+      await new Promise(r => setTimeout(r, 120));   // Scryfall bittet um kurze Pausen zwischen Abfragen
+      page = await (await fetch(page.next_page, {headers: {Accept: "application/json"}})).json();
+      prints.push(...(page?.data || []));
+    }
+    if (!prints.length) throw new Error("Karte nicht gefunden");
+    LK.q = name; LK.prints = prints;
+    let pick = id && prints.find(p => p.id === id);
+    if (!pick) {   // Standard: günstigste normale Version mit Cardmarket-Preis
+      const normal = prints.filter(p => !lkSpecial(p) && lkNum(p.prices?.eur) && p.released_at <= lkToday());
+      pick = normal.sort((a, b) => lkNum(a.prices.eur) - lkNum(b.prices.eur))[0] || prints.find(p => lkNum(p.prices?.eur)) || prints[0];
+    }
+    LK.id = pick.id;
+    const fin = pick.finishes || [];
+    LK.foil = !fin.includes("nonfoil") ? true : !fin.some(f => f === "foil" || f === "etched") ? false : !!foil;
+    await Promise.all([lookShard(pick.id), lookAux()]);
+  } catch (ex) {
+    LK.prints = []; LK.id = null;
+    LK.err = ex.message === "Karte nicht gefunden" ? "Karte nicht gefunden." : "Scryfall ist gerade nicht erreichbar – bitte gleich nochmal versuchen.";
+  }
+  LK.loading = false;
+  if (tab === "look") render();
+}
+async function lookAux() {   // Turnier-Spielraten und Dauerläufer (für die Tool-Signale) einmal nachladen
+  const jobs = [];
+  if (!TNR) jobs.push(fetch("look/tn.json?" + (D?.today || Date.now())).then(r => r.json()).then(j => TNR = j).catch(() => TNR = {r: {}}));
+  if (!DL) jobs.push(fetch("dl.json?" + Date.now()).then(r => r.json()).then(j => DL = j).catch(() => DL = {ok: false, items: []}));
+  await Promise.all(jobs);
+}
+
+// Alle Zahlen für die gewählte Karte
+function lookData() {
+  const c = LK.prints.find(p => p.id === LK.id);
+  if (!c) return null;
+  const foil = LK.foil, today = lkToday(), fx = D?.fx ?? 0.86, st = lkSet();
+  const pr = c.prices || {};
+  const etched = foil && !(c.finishes || []).includes("foil") && (c.finishes || []).includes("etched");
+  const trend = lkNum(foil ? pr.eur_foil : pr.eur);
+  const usdV = lkNum(foil ? (etched ? pr.usd_etched : pr.usd_foil) : pr.usd);
+  const L = LOOKC[String(c.id)[0]]?.c?.[c.id] || null;
+  const sales = L?.[foil ? "sf" : "s"] || null;
+  const h = L?.[foil ? "cf" : "c"] || null, uh = L?.[foil ? "uf" : "u"] || null;
+  const [c30, c90, max90, weeks] = h || [];
+  const [u30, u90] = uh || [];
+  const a7 = sales?.[1] ?? null, a30 = sales?.[2] ?? null;
+  const ref = a30 || a7 || trend;                 // heutiger realistischer Verkaufspreis
+  const cmRefV = a7 || a30 || trend;
+  const usE = usdV ? +(usdV * fx).toFixed(2) : null;
+  const ch30 = trend && c30 ? trend / c30 - 1 : null, ch90 = trend && c90 ? trend / c90 - 1 : null;
+  // Drucke / Nachdruck-Risiko
+  const real = LK.prints.filter(p => !LK_SKIP.has(p.set_type) && p.set !== "plst");
+  const out = real.filter(p => p.released_at <= today);
+  const firstRd = out.length ? out.map(p => p.released_at).sort()[0] : c.released_at;
+  const sets = [...new Set(out.map(p => p.set))];
+  const future = [...new Map(real.filter(p => p.released_at > today).map(p => [p.set, p])).values()];
+  const reprints = out.filter(p => p.released_at > firstRd).sort((a, b) => a.released_at < b.released_at ? 1 : -1);
+  const lastRe = reprints[0] || null;
+  const recentRe = lastRe && lkDays(today, lastRe.released_at) <= 183 ? lastRe : null;
+  // Reprint-Lücke: diese Version ist der neueste normale Druck (max. 12 Monate alt) und deutlich billiger als ältere Drucke
+  let rgOld = null, rgGap = null;
+  const normalOut = out.filter(p => !lkSpecial(p));
+  const newestRd = normalOut.length ? normalOut.map(p => p.released_at).sort().pop() : null;
+  if (!foil && !lkSpecial(c) && c.released_at === newestRd && lkDays(today, c.released_at) <= 365 && trend) {
+    const perSet = {};
+    for (const p of normalOut) {
+      const e = lkNum(p.prices?.eur);
+      if (e && p.set !== c.set && p.released_at < c.released_at) perSet[p.set] = Math.min(perSet[p.set] ?? 1e9, e);
+    }
+    const v = Object.values(perSet).sort((a, b) => a - b);
+    if (v.length) {
+      const m = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+      if (trend / m <= (D?.rg_set?.max_gap ?? 0.7)) { rgOld = +m.toFixed(2); rgGap = trend / m; }
+    }
+  }
+  // Signale aus den Tool-Listen (alle Versionen der Karte, Name/Oracle) + bewährte Gründe
+  const fr = front(c.name), sig = [], R = D?.top?.reasons || {};
+  const rs = k => R[k] ? {k, ok: !!R[k].ok, q: R[k].why_ok || ""} : {k, ok: false, q: ""};
+  if (D) {
+    const cut = new Date(today + "T12:00"); cut.setDate(cut.getDate() - 7);
+    const c7 = cut.toISOString().slice(0, 10);
+    const byN = arr => (arr || []).filter(e => front(e.n) === fr);
+    const cand = byN(D.cand).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
+    if (cand) {
+      const k = caF(cand) ? "ca" : gnF(cand) ? "gn" : null;
+      sig.push({t: `Kandidat (US-Spike ${pcTxt(cand.ch)}${cand.f ? ", Foil" : ""}, Gewinn-Schätzung ${eur(cand.p)})${k === "ca" ? " – Cardmarket zieht schon an" : k === "gn" ? " – gute Nachzieh-Chance" : ""}`, ...(k ? rs(k) : {ok: false, q: ""})});
+    } else {
+      const us = byN([...(D.log || []).filter(e => e.d >= c7), ...(D.week || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
+      if (us) sig.push({t: `US-Spike ${pcTxt(us.ch)}${us.d ? " am " + dmy(us.d) : " in 7 Tagen"}${us.f ? " (Foil)" : ""}`, ok: false, q: ""});
+    }
+    const cm = byN([...(D.cmlog || []).filter(e => e.d >= c7), ...(D.cmweek || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
+    if (cm) sig.push({t: `Cardmarket-Spike ${pcTxt(cm.ch)}${cm.d ? " am " + dmy(cm.d) : " in 7 Tagen"}${cm.f ? " (Foil)" : ""}`, ok: false, q: ""});
+    const rg = (D.rg || []).find(e => e.o === c.oracle_id);
+    if (rg) sig.push({t: `Reprint-Lücke: ${rg.set} für ${eur(rg.eur)} statt im Mittel ${eur(rg.ol)} für ältere Drucke${(rg.fl || []).includes("pc") ? " (Precon-Nachdruck, ungetestet)" : ""}`, ...rs("rg"), ok: !!R.rg?.ok && !!rg.safe && !(rg.fl || []).includes("pc")});
+    const sr = (D.sr || []).find(e => e.o === c.oracle_id && !e.up);
+    if (sr) sig.push({t: `Spoiler-Radar: ${sr.set} bringt ${sr.nn} neue ${sr.th}-Karten, diese ist seitdem kaum gestiegen`, ...rs("sr")});
+    const dl = (DL?.items || []).filter(e => front(e.n) === fr).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
+    if (dl) sig.push({t: `Dauerläufer: Cardmarket steigt seit 90 Tagen stetig (${pcTxt(dl.ch)}${dl.f ? ", Foil" : ""})`, ...rs("dl")});
+    const tn = byN(D.tnl)[0];
+    if (tn) sig.push({t: "Turnier: Spielrate steigt (" + (tn.tn || []).map(x => `${x.f} ${x.old == null ? "neu" : String(x.old).replace(".", ",")} → ${String(x.now).replace(".", ",")} %`).join(", ") + ")", ok: false, q: ""});
+    const yt = byN(D.ytl)[0];
+    if (yt) sig.push({t: `YouTube: in ${yt.yt} Video(s) der letzten 7 Tage erwähnt`, ok: false, q: ""});
+    const top = byN(D.top?.items)[0];
+    if (top) sig.unshift({t: "Top-Kaufidee: " + top.why, ...rs(top.rk_)});
+  }
+  const tnr = TNR?.r?.[fr] || null;
+  return {c, foil, today, fx, st, trend, usdV, usE, L, a7, a30, c30, c90, max90, weeks, u30, u90, ref, cmRefV, ch30, ch90,
+          sets, future, lastRe, recentRe, firstRd, rgOld, rgGap, sig, tnr, rank: c.edhrec_rank || null};
+}
+
+// Gewinnrechnung + Ampel (hängt vom Einkaufspreis und der Bestellgröße ab)
+function lookCalc(x) {
+  const st = x.st, buy = LK.buy ?? x.trend, n = Math.max(1, Math.round(LK.n || 1));
+  if (!buy) return {buy: null};
+  const orderShip = buy * n >= st.ship_limit ? st.ship_high : st.ship_low;
+  const shipPer = orderShip / n, cost = buy + shipPer;
+  const net = s => +(s * (1 - st.fee) - st.pack - cost).toFixed(2);
+  const s0 = (cost + st.pack) / (1 - st.fee), s3 = (cost + st.pack + st.min_profit) / (1 - st.fee);
+  const need3 = x.ref ? s3 / x.ref - 1 : null;
+  const cases = [];
+  if (x.ref) {
+    const v = x.ref;
+    cases.push({l: "vorsichtig", s: v, b: x.a30 ? "Ø der Cardmarket-Verkäufe der letzten 30 Tage – also kein Anstieg" : "heutiger Cardmarket-Preis – also kein Anstieg"});
+    const half = x.usE && x.usE > v ? v + (x.usE - v) / 2 : null;
+    const hi = x.max90 && x.max90 > v ? x.max90 : null;
+    const m = Math.max(half || 0, hi || 0);
+    cases.push(m > v ? {l: "mittel", s: m, b: m === half ? "halber Weg zum US-Preis" : "Höchstwert der letzten 90 Tage (Cardmarket-Trend)"}
+      : {l: "mittel", s: v, b: "kein höherer Wert in Sicht (90-Tage-Hoch und US-Preis nicht höher)"});
+    const g = Math.max(x.usE || 0, x.rgOld ? x.rgOld * (D?.rg_set?.target ?? 0.7) : 0);
+    const mid = cases[1].s;
+    cases.push(g > mid ? {l: "gut", s: g, b: g === x.usE ? "US-Preis-Niveau (Cardmarket holt ganz auf)" : `70 % der älteren Drucke (Reprint-Lücke, Mittel ${eur(x.rgOld)})`}
+      : {l: "gut", s: mid, b: "kein höheres Ziel in Sicht"});
+    cases.forEach(k => { k.s = +k.s.toFixed(2); k.p = net(k.s); });
+  }
+  return {buy, n, orderShip, shipPer, cost, s0, s3, need3, cases};
+}
+function lookLight(x, k) {
+  const red = [], good = [], info = [];
+  if (x.ch30 != null && x.ch30 < -0.10) red.push(`Der Preis fällt: ${pcTxt(x.ch30)} in den letzten 30 Tagen.`);
+  if (x.future.length) red.push(`Nachdruck angekündigt: ${x.future.map(p => `${p.set_name} (erscheint ${dmy(p.released_at)})`).join(", ")} – der Preis fällt dann meist.`);
+  if (x.recentRe && x.ch30 != null && x.ch30 < -0.03) red.push(`Frisch nachgedruckt (${x.recentRe.set_name}, ${dmy(x.recentRe.released_at)}) und der Preis fällt noch.`);
+  if (x.usE && x.cmRefV && x.usE < x.cmRefV) red.push(`Cardmarket ist schon teurer als der US-Preis (${eur(x.cmRefV)} gegen umgerechnet ${eur(x.usE)}) – da gibt es nichts zum Nachziehen.`);
+  if (k.need3 != null && k.need3 > 0.6) red.push(`Für ${eur(x.st.min_profit)} Gewinn müsstest du für mind. ${eur(+k.s3.toFixed(2))} verkaufen – ${pcTxt(k.need3)} über dem heutigen Preis.`);
+  const okSig = x.sig.filter(s => s.ok);
+  okSig.forEach(s => good.push(`${s.t}. Dieser Grund hat sich bewährt (${s.q.replace(/ – bewährt$/, "")}).`));
+  const stable = x.ch30 != null && x.ch30 >= -0.05;
+  const easy = k.need3 != null && k.need3 < 0.3;
+  const base = stable && !x.foil && x.rank && x.rank < 5000 && easy;
+  if (stable) info.push(`Preis ${x.ch30 > 0.05 ? "steigt" : "stabil"} (${pcTxt(x.ch30)} in 30 Tagen).`);
+  if (x.rank && x.rank < 5000) info.push(`Wird in Commander gespielt (EDHREC-Platz ${x.rank.toLocaleString("de-DE")}) – lässt sich gut weiterverkaufen.`);
+  if (easy) info.push(`${eur(x.st.min_profit)} Gewinn schon ab ${eur(+k.s3.toFixed(2))} Verkaufspreis (${pcTxt(k.need3)} über heute).`);
+  if (x.c.reserved) info.push("Reserved List: wird nie nachgedruckt.");
+  if (x.usE && x.cmRefV && x.usE > x.cmRefV * 1.3) info.push(`US-Preis ist umgerechnet ${eur(x.usE)} – deutlich über Cardmarket (Luft nach oben).`);
+  if (x.foil) info.push("⚠️ Foil: Foil-Kandidaten brachten in den bisherigen Auswertungen meist Verlust.");
+  x.sig.filter(s => !s.ok).forEach(s => info.push(s.t + (s.q ? ` (${s.q.replace(/ – .*$/, "")}, noch nicht bewährt)` : "") + "."));
+  const l = red.length ? "r" : (okSig.length || base) ? "g" : "y";
+  const reasons = [...red, ...good, ...info].slice(0, 5);
+  if (!reasons.length) reasons.push("Keine besonderen Signale – weder klar gut noch klar schlecht.");
+  return {l, reasons};
+}
+const LOOKL = {g: "Gute Chance", y: "Unklar – genauer ansehen", r: "Eher nicht"};
+function lookAmpHTML(x, k) {
+  const a = lookLight(x, k);
+  return `<div class="row" style="font-size:16px"><span class="dot l-${a.l}" style="width:14px;height:14px"></span><b>${LOOKL[a.l]}</b></div>
+    <ul class="lkr">${a.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>`;
+}
+function lookCalcHTML(x, k) {
+  if (!k.buy) return `<div class="row meta">Kein Cardmarket-Preis – bitte Einkaufspreis eintippen.</div>`;
+  const st = x.st;
+  let h = `<div class="row meta">Kosten pro Karte: Einkauf ${eur(k.buy)} + Versand-Anteil ${eur(+k.shipPer.toFixed(2))} (${eur(k.orderShip)} für die Bestellung${k.n > 1 ? `, geteilt durch ${k.n}` : ""}) = <b>${eur(+k.cost.toFixed(2))}</b></div>`;
+  if (k.cases.length) h += `<table class="res lkc"><tr><td>Fall</td><td>Verkauf</td><td>Gewinn</td></tr>${k.cases.map(c => `<tr><td>${c.l}<div class="meta" style="font-weight:400;white-space:normal">${esc(c.b)}</div></td><td>${eur(c.s)}</td><td><b class="${c.p >= st.min_profit ? "up" : c.p >= 0 ? "" : "down"}">${eur(c.p)}</b></td></tr>`).join("")}</table>`;
+  h += `<div class="row">±0 ab Verkauf <b>${eur(+k.s0.toFixed(2))}</b> · ${eur(st.min_profit)} Gewinn ab <b>${eur(+k.s3.toFixed(2))}</b>${k.need3 != null ? ` <span class="meta">(${pcTxt(k.need3)} gegenüber heute)</span>` : ""}</div>`;
+  h += `<div class="row meta">Verkauf abzüglich ${Math.round(st.fee * 100)} % Provision und ${eur(st.pack)} Verpackung. Englisch/EX+ kostet beim Einkauf oft ~${Math.round(st.markup * 100)} % mehr als der Trend${x.trend ? ` (= ${eur(+(x.trend * (1 + st.markup)).toFixed(2))})` : ""}.</div>`;
+  return h;
+}
+function lookResultHTML() {
+  const x = lookData();
+  if (!x) return "";
+  const c = x.c, k = lookCalc(x), img = c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || c.image_uris?.small;
+  const fin = c.finishes || [];
+  const hasN = fin.includes("nonfoil"), hasF = fin.includes("foil") || fin.includes("etched");
+  const opt = LK.prints.map(p => {
+    const e = lkNum(p.prices?.eur), u = lkNum(p.prices?.usd), ef = lkNum(p.prices?.eur_foil);
+    return `<option value="${esc(p.id)}"${p.id === c.id ? " selected" : ""}>${esc(p.set_name)} (${(p.released_at || "").slice(0, 4)})${lkSpecial(p) ? " · Sonder" : ""} · ${e ? eur(e) : "–"}${ef ? " / Foil " + eur(ef) : ""}${u ? " · " + usd(u) : ""}</option>`;
+  }).join("");
+  const cmUrl = c.purchase_uris?.cardmarket ? c.purchase_uris.cardmarket + (c.purchase_uris.cardmarket.includes("?") ? "&" : "?") + "language=1&minCondition=3" + (x.foil ? "&isFoil=Y" : "") : cmSearch(c.name);
+  const rk = c.id + "|" + (x.foil ? 1 : 0);
+  const f = [];
+  f.push(`<div class="row">Cardmarket (Trend) jetzt <b>${eur(x.trend)}</b>${x.c30 ? ` · vor 30 Tagen ${eur(x.c30)} ${pc(x.ch30)}` : ""}${x.c90 ? ` · vor 90 Tagen ${eur(x.c90)} ${pc(x.ch90)}` : ""}</div>`);
+  if (x.weeks && x.weeks.length > 1) f.push(spark(x.weeks) + `<div class="row meta">Kurve: Cardmarket-Trend der letzten 90 Tage${x.max90 ? ` · Höchstwert ${eur(x.max90)}` : ""}</div>`);
+  if (x.a7 || x.a30) f.push(`<div class="row meta">CM-Verkäufe Ø: 7 Tage ${eur(x.a7)} · 30 Tage ${eur(x.a30)}${x.L?.[x.foil ? "sf" : "s"]?.[0] ? " · gestern " + eur(x.L[x.foil ? "sf" : "s"][0]) : ""}</div>`);
+  if (!x.a7 && x.L && x.trend) f.push(`<div class="row meta">🐢 Keine Cardmarket-Verkäufe in den letzten 7 Tagen – der Preis kann wackeln.</div>`);
+  f.push(`<div class="row">US-Preis ${x.usdV ? `${usd(x.usdV)} = <b>${eur(x.usE)}</b>${x.cmRefV ? ` <span class="meta">(${x.usE >= x.cmRefV ? pcTxt(x.usE / x.cmRefV - 1) + " über" : pcTxt(x.usE / x.cmRefV - 1) + " unter"} Cardmarket)</span>` : ""}` : "–"}${x.u30 ? ` · vor 30 Tagen ${usd(x.u30)}` : ""}${x.u90 ? ` · vor 90 Tagen ${usd(x.u90)}` : ""}</div>`);
+  f.push(`<div class="row">Nachdruck-Risiko: ${c.reserved ? "<b>Reserved List – wird nie nachgedruckt</b>" : `${x.sets.length} ${x.sets.length === 1 ? "Druck (noch nie nachgedruckt)" : "Drucke"}${x.lastRe ? ` · letzter Nachdruck ${esc(x.lastRe.set_name)} (${dmy(x.lastRe.released_at)})` : ""}`}</div>`);
+  if (x.future.length) f.push(`<div class="row meta">🔁 Angekündigt: ${x.future.map(p => `${esc(p.set_name)} (${dmy(p.released_at)})`).join(", ")}</div>`);
+  if (x.rgOld) f.push(`<div class="row meta">🕳️ Reprint-Lücke: diese Version ${eur(x.trend)}, ältere Drucke im Mittel ${eur(x.rgOld)} (Lücke ${Math.round((1 - x.rgGap) * 100)} %). Eher 1–2 Jahre halten.</div>`);
+  f.push(`<div class="row">Commander: ${x.rank ? `EDHREC-Platz <b>${x.rank.toLocaleString("de-DE")}</b>${isStaple({rk: x.rank}) ? " (Staple)" : x.rank >= 5000 ? " (wenig gespielt)" : ""}` : "kaum gespielt (kein EDHREC-Platz)"}</div>`);
+  f.push(`<div class="row">Turniere: ${x.tnr ? Object.entries(x.tnr).map(([fm, v]) => `${esc(fm)} ${String(v).replace(".", ",")} %`).join(" · ") + ` <span class="meta">(Anteil der Decks${x.tnr.cEDH != null ? "; cEDH = Spielrate im letzten Jahr" : ""})</span>` : '<span class="meta">nicht unter den Turnier-Staples</span>'}</div>`);
+  f.push(`<div class="row">Tool-Signale: ${x.sig.length ? "" : '<span class="meta">gerade in keiner Liste</span>'}</div>` + x.sig.map(s => `<div class="row meta">• ${esc(s.t)}${s.q ? ` <br>&nbsp;&nbsp;${s.ok ? "✅" : "⏳"} ${esc(s.q)}` : ""}</div>`).join(""));
+  if (!x.L) f.push(`<div class="row meta">ℹ️ Für diese Version gibt es keine Tagesdaten aus dem Tool (unter ca. 3 €, Common oder sehr neu) – Verlauf und CM-Verkäufe fehlen, die Einschätzung ist gröber.</div>`);
+  return `<div class="item lk"><div class="body">
+    <div class="top"><div class="name" style="font-size:17px">${esc(c.name)}${c.reserved ? '<span class="tag rl">RL</span>' : ""}${x.foil ? '<span class="tag">Foil</span>' : ""}${ownTags({n: c.name})}</div>
+      <button class="star${watch[c.id] ? " on" : ""}" data-star="${esc(c.id)}" data-name="${esc(c.name)}" data-set="${esc(c.set_name)}" data-usd="${x.usdV ?? ""}">★</button></div>
+    <div class="lkgrid">${img ? `<img src="${esc(img)}" alt="" class="lkimg">` : ""}<div>
+      <label class="meta">Version<select id="lprint">${opt}</select></label>
+      ${hasN && hasF ? `<div class="seg f"><button data-lfoil="0" class="${!x.foil ? "on" : ""}">Non-Foil</button><button data-lfoil="1" class="${x.foil ? "on" : ""}">Foil</button></div>` : ""}
+      <div class="meta">${esc(c.set_name)} · ${RAR[(c.rarity || "?")[0].toUpperCase()] || "Sonder"} · ${dmy(c.released_at)}</div>
+    </div></div>
+    <h2 style="margin-left:0">Einschätzung</h2>
+    <div id="lamp">${lookAmpHTML(x, k)}</div>
+    <div class="row meta">Keine Garantie: Die Ampel ist eine Faustregel aus den bisherigen Auswertungen, keine echte Wahrscheinlichkeit.</div>
+    <h2 style="margin-left:0">Fakten</h2>${f.join("")}
+    <h2 style="margin-left:0">Gewinnrechnung</h2>
+    <div class="lkin"><label class="meta">Einkauf € (pro Karte)<input id="lbuy" inputmode="decimal" placeholder="${x.trend ? String(x.trend).replace(".", ",") : "Preis"}" value="${LK.buy != null ? String(LK.buy).replace(".", ",") : x.trend ? String(x.trend).replace(".", ",") : ""}"></label>
+      <label class="meta">Karten in der Bestellung<input id="ln" inputmode="numeric" value="${k.n || LK.n}"></label></div>
+    <div id="lcalc">${lookCalcHTML(x, k)}</div>
+    <div class="links">
+      <a href="${esc(cmUrl)}" target="_blank" rel="noopener">Cardmarket</a>
+      <a href="${esc(c.scryfall_uri)}" target="_blank" rel="noopener">Scryfall</a>
+      ${c.related_uris?.edhrec ? `<a href="${esc(c.related_uris.edhrec)}" target="_blank" rel="noopener">EDHREC</a>` : ""}
+      <a href="${esc(stocksLink(c.name, c.set_name))}" target="_blank" rel="noopener">MTGStocks</a>
+      <a href="${newsLink(c.name)}" target="_blank" rel="noopener">News</a>
+      <button data-buy="${esc(c.name)}" data-key="${esc(rk)}" data-price="${k.buy ?? ""}">+ Kaufliste</button>
+    </div></div></div>`;
+}
+function lookRefresh() {   // nur Ampel + Rechnung neu (Eingabefelder behalten den Fokus)
+  const x = lookData();
+  if (!x) return;
+  const k = lookCalc(x);
+  const a = $("#lamp"), b = $("#lcalc");
+  if (a) a.innerHTML = lookAmpHTML(x, k);
+  if (b) b.innerHTML = lookCalcHTML(x, k);
+}
+function renderLook() {
+  let h = `<div class="tools"><input id="lq" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="🔎 Kartenname (Englisch) eintippen …" value="${esc(LK.q)}"></div>
+    <div id="lsugg"></div>`;
+  if (LK.loading) h += `<div class="empty">Lade Karte …</div>`;
+  else if (LK.err && !LK.id) h += `<div class="note">${esc(LK.err)}</div>`;
+  else if (LK.id) h += lookResultHTML();
+  else h += `<div class="note">Tippe einen Kartennamen ein und wähle ihn aus. Du siehst dann eine Ampel mit Gründen, die wichtigsten Fakten und eine Gewinnrechnung.<br>
+    Preise und Drucke kommen live von Scryfall; Verlauf und Cardmarket-Verkäufe aus dem täglichen Lauf (für Karten ab ca. 3 €).<br>
+    Tipp: In allen Listen öffnet „🔎 Prüfen“ eine Karte direkt hier.</div>`;
+  return h;
+}
+
 async function render(prefill) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  $("#lookbtn").classList.toggle("on", tab === "look");
+  if (tab === "look") { $("#main").innerHTML = renderLook(); lookSuggDraw(); window.scrollTo(0, 0); return; }
   if (!D && tab !== "ledger" && tab !== "watch") { $("#main").innerHTML = `<div class="empty">Daten werden geladen …</div>`; return; }
   const m = $("#main");
   if (tab === "spikes") m.innerHTML = renderSpikes();
@@ -685,6 +999,10 @@ document.addEventListener("click", ev => {
   if (!t) return;
   if (t.id === "theme") { const dark = document.documentElement.classList.toggle("dark"); store.set("theme", dark ? "dark" : "light"); t.textContent = dark ? "☀️" : "🌙"; return; }
   if (t.dataset.t) { tab = t.dataset.t; render(); return; }
+  if (t.id === "lookbtn") { tab = "look"; render(); if (!LK.id) setTimeout(() => $("#lq")?.focus(), 50); return; }
+  if (t.dataset.lpick) { lookOpen(t.dataset.lpick); return; }
+  if (t.dataset.look) { lookOpen(null, t.dataset.look, t.dataset.lfoilx === "1"); return; }
+  if (t.dataset.lfoil) { LK.foil = t.dataset.lfoil === "1"; LK.buy = null; render(); return; }
   if (t.dataset.cv) { cmView = t.dataset.cv; render(); return; }
   if (t.dataset.candv) { candView = t.dataset.candv; store.set("candView2", candView); render(); return; }
   if (t.dataset.sronly) { srOnly = t.dataset.sronly; store.set("srOnly", srOnly); render(); return; }
@@ -720,7 +1038,7 @@ document.addEventListener("click", ev => {
       const e = all.find(x => x.id === id), c = [...(D?.cmlog || []), ...(D?.cmweek || [])].find(x => x.id === id);
       const dle = (DL?.items || []).find(x => x.id === id), rge = [...(D?.rg || []), ...(D?.sr || [])].find(x => x.id === id);
       const tne = [...(D?.tnl || []), ...(D?.ytl || []), ...(D?.top?.items || [])].find(x => x.id === id);
-      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: e ? e.new : c ? c.un : dle ? dle.u0 : rge ? rge.u : tne ? (tne.new ?? tne.u ?? tne.u0) : null, since: new Date().toISOString().slice(0, 10)};
+      watch[id] = {n: t.dataset.name, s: t.dataset.set, usd: t.dataset.usd ? +t.dataset.usd : e ? e.new : c ? c.un : dle ? dle.u0 : rge ? rge.u : tne ? (tne.new ?? tne.u ?? tne.u0) : null, since: new Date().toISOString().slice(0, 10)};
       t.classList.add("on");
     }
     store.set("watch", watch); return;
@@ -748,6 +1066,28 @@ document.addEventListener("input", ev => {
   document.querySelectorAll(`[data-realout="${CSS.escape(k)}"]`).forEach(o => o.innerHTML = realText(+el.dataset.tgt, v));
 });
 
+document.addEventListener("input", ev => {   // Karte prüfen: Namensvorschläge, Einkaufspreis, Bestellgröße
+  const el = ev.target;
+  if (el.id === "lq") { LK.q = el.value; LK.typing = true; clearTimeout(lkTimer); lkTimer = setTimeout(lookSuggest, 250); }
+  else if (el.id === "lbuy") { LK.buy = num(el.value); lookRefresh(); }
+  else if (el.id === "ln") { const n = num(el.value); LK.n = n && n >= 1 ? Math.round(n) : 1; store.set("lookN", LK.n); lookRefresh(); }
+});
+document.addEventListener("change", async ev => {
+  if (ev.target.id !== "lprint") return;
+  LK.id = ev.target.value; LK.buy = null;
+  const c = LK.prints.find(p => p.id === LK.id);
+  if (c && !(c.finishes || []).includes("nonfoil")) LK.foil = true;
+  else if (c && !(c.finishes || []).some(f => f === "foil" || f === "etched")) LK.foil = false;
+  await lookShard(LK.id); render();
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && ev.target.id === "lq") {
+    ev.preventDefault(); ev.target.blur();
+    const v = LK.q.trim().toLowerCase();
+    const hit = LK.sugg.find(n => n.toLowerCase() === v) || LK.sugg[0];
+    if (hit) lookOpen(hit); else if (v.length >= 2) lookOpen(LK.q.trim());
+  }
+});
 document.addEventListener("keydown", ev => {   // Enter / Such-Taste am Handy: Feld verlassen -> Suche anwenden
   if (ev.key === "Enter" && ["q", "pmin", "pmax", "ymin", "ymax", "chmin", "chmax"].includes(ev.target.id)) ev.target.blur();
 });

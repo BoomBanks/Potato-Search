@@ -113,6 +113,7 @@ SR_OUTCOME_DAYS = (7, 30, 90)   # Bilanz nach 7 / 30 / 90 Tagen
 SR_LOG_KEEP = 200
 SR_STOP = {"aura", "equipment", "vehicle", "saga", "plains", "island", "swamp", "mountain", "forest",
            "human", "soldier", "wizard", "warrior", "cleric", "rogue", "shaman", "knight"}
+LOOK_MIN_EUR = 3.0              # Kartensuche: Zusatzdaten (Verlauf, CM-Verkäufe) für Karten ab ca. 3 EUR (CM oder US umgerechnet)
 MJ = "https://mtgjson.com/api/v5/"
 STORE = "store"                 # wird im Branch "daten" aufbewahrt
 SITE = "site"                   # wird als Webseite veröffentlicht
@@ -245,12 +246,42 @@ def cm_sales(g, foil, has_foil_us):
     return vals if any(vals) else None
 
 
-def mj_series(cards, today, keep=()):
+def look_stats(row, today):
+    """Kurzfassung des 90-Tage-Verlaufs für die Kartensuche: je Preisart (c/cf = CM-Trend, u/uf = US)
+    [vor 30 Tagen, vor 90 Tagen] und bei CM zusätzlich [Höchstwert 90 Tage, Wochenwerte für die Kurve]."""
+    t = dt.date.fromisoformat(today)
+    day = lambda n: (t - dt.timedelta(days=n)).isoformat()
+    out = {}
+    for k in ("c", "cf", "u", "uf"):
+        s = row.get(k)
+        if not s:
+            continue
+        first = min(s)
+        v30 = value_at(s, day(30)) if first <= day(27) else None
+        v90 = value_at(s, day(90)) if first <= day(85) else None
+        x = [v30, v90]
+        if k in ("c", "cf"):
+            vals = [v for d, v in s.items() if d >= day(90)]
+            weeks = [value_at(s, day(n)) for n in range(91, -1, -7)]
+            x += [max(vals) if vals else None, [w for w in weeks if w]]
+        if any(v is not None and v != [] for v in x):
+            out[k] = x
+    return out
+
+
+def mj_series(cards, today, keep=(), look_ids=None, look_out=None):
     """MTGJSON-Preise der letzten ~90 Tage, nur für Dauerläufer: {scryfall_id: {"c","cf","u","uf": {datum: preis}}}
-    c/cf = Cardmarket-Trend (EUR) normal/Foil, u/uf = TCGplayer (USD). Fehler -> {} (Tab bleibt dann leer)."""
+    c/cf = Cardmarket-Trend (EUR) normal/Foil, u/uf = TCGplayer (USD). Fehler -> {} (Tab bleibt dann leer).
+    look_ids/look_out: für diese Karten zusätzlich die Kurzfassung (look_stats) in look_out ablegen (Kartensuche)."""
     import csv, io, lzma
+    look_ids = look_ids or set()
+    if look_out is None:
+        look_out = {}
     if os.environ.get("MJ_FILE"):   # nur zum Testen: fertige Datei statt Download
         rows = load(os.environ["MJ_FILE"], {})
+        for sid, row in rows.items():
+            if sid in look_ids:
+                look_out[sid] = look_stats(row, today)
         return {sid: row for sid, row in rows.items() if sid in cards and (sid in keep
                 or any(steady_riser(row[k], today) for k in ("c", "cf") if k in row))}
     try:
@@ -278,6 +309,11 @@ def mj_series(cards, today, keep=()):
                        for k, s in (("c", cm.get("normal")), ("cf", cm.get("foil")),
                                     ("u", tc.get("normal")), ("uf", tc.get("foil"))) if s}
                 n += 1
+                if sid in look_ids:
+                    try:
+                        look_out[sid] = look_stats(row, today)
+                    except Exception:
+                        pass
                 if sid in keep or any(steady_riser(row[k], today) for k in ("c", "cf") if k in row):
                     out[sid] = row   # nur Treffer (und Reprint-Lücke-Karten) aufheben, sonst zu viel Speicher
         print(f"MTGJSON: {n} Karten mit Preisverlauf, {len(out)} Dauerläufer-Karten")
@@ -928,6 +964,36 @@ def spoiler_radar(spoil, oinfo, cards, snap, by_oracle, meta, guide, hist, wk, t
     return out, themes
 
 
+def save_look(look_ids, look_mj, cards, guide, today):
+    """site/look/<0-f>.json: {id: {"s": CM-Verkäufe Ø [gestern, 7, 30 Tage], "sf": dasselbe Foil,
+    "c"/"cf"/"u"/"uf": Verlauf-Kurzfassung (look_stats)}} und site/look/tn.json (Turnier-Spielraten heute)."""
+    shards = {}
+    for cid in look_ids:
+        g = guide.get(cards[cid].get("cmid"))
+        e = dict(look_mj.get(cid) or {})
+        if g:
+            for k, foil in (("s", False), ("sf", True)):
+                v = cm_sales(g, foil, True)
+                if v:
+                    e[k] = v
+        if e:
+            shards.setdefault(cid[0], {})[cid] = e
+    size = 0
+    for x in "0123456789abcdef":
+        path = f"{SITE}/look/{x}.json"
+        save(path, {"d": today, "c": shards.get(x, {})})
+        size += os.path.getsize(path)
+    tn = load(f"{STORE}/tourn.json", {})
+    last = max(tn) if tn else None
+    rates = {}
+    for fmt, lst in (tn.get(last) or {}).items():
+        for n, v in lst.items():
+            rates.setdefault(n.split(" // ")[0].strip().lower(), {})[TN_LABEL.get(fmt, fmt)] = v
+    save(f"{SITE}/look/tn.json", {"d": last, "r": rates})
+    print(f"Kartensuche: {sum(len(v) for v in shards.values())} Karten mit Zusatzdaten "
+          f"({len(look_mj)} mit Verlauf), {round(size / 1e6, 2)} MB in 16 Dateien, Turnier-Spielraten {len(rates)} Karten")
+
+
 def main():
     today = os.environ.get("TODAY") or dt.date.today().isoformat()
     fx = get_fx()
@@ -1328,7 +1394,10 @@ def main():
         sr_res[n] = rows
 
     dl = []
-    mj = mj_series(cards, today, keep={e["id"] for e in rg})
+    look_ids = {cid for cid, s_ in snap.items()
+                if max(s_[2] or 0, s_[3] or 0, (s_[0] or 0) * fx, (s_[1] or 0) * fx) >= LOOK_MIN_EUR}
+    look_mj = {}
+    mj = mj_series(cards, today, keep={e["id"] for e in rg}, look_ids=look_ids, look_out=look_mj)
     for e in rg:
         e["tr"], e["w"] = rg_trend((mj.get(e["id"]) or {}).get("c") or {}, today)
         e["l"] = {"fall": "r", "flat": "g", "up": "g"}.get(e["tr"], "y")
@@ -1583,6 +1652,12 @@ def main():
         # [9]/[10] = erwarteter Cardmarket-Preis (Non-Foil/Foil) auf Basis ca. 7 Tage
         prices[cid] = [c["n"], c["s"], s[0], s[1], s[2], s[3], w[0], w[2], c["rl"],
                        estimate(s[2], w[2], s[0], w[0], fx)[0], estimate(s[3], w[3], s[1], w[1], fx)[0]]
+
+    # Kartensuche: Zusatzdaten je Karte, aufgeteilt nach erstem Zeichen der Scryfall-ID (16 kleine Dateien)
+    try:
+        save_look(look_ids, look_mj, cards, guide, today)
+    except Exception as ex:   # darf das restliche Tool nie stoppen
+        print("Kartensuche-Daten übersprungen:", ex)
 
     hist[today] = snap
     for d in sorted(hist)[:-HISTORY_DAYS]:
