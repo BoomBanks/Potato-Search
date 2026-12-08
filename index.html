@@ -815,22 +815,23 @@ function lookData() {
     const cut = new Date(today + "T12:00"); cut.setDate(cut.getDate() - 7);
     const c7 = cut.toISOString().slice(0, 10);
     const byN = arr => (arr || []).filter(e => front(e.n) === fr);
+    const ov = e => e.id && e.id !== c.id && e.s ? ` – andere Version: ${e.s}` : "";
     const cand = byN(D.cand).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
     if (cand) {
       const k = caF(cand) ? "ca" : gnF(cand) ? "gn" : null;
-      sig.push({t: `Kandidat (US-Spike ${pcTxt(cand.ch)}${cand.f ? ", Foil" : ""}, Gewinn-Schätzung ${eur(cand.p)})${k === "ca" ? " – Cardmarket zieht schon an" : k === "gn" ? " – gute Nachzieh-Chance" : ""}`, ...(k ? rs(k) : {ok: false, q: ""})});
+      sig.push({t: `Kandidat (US-Spike ${pcTxt(cand.ch)}${cand.f ? ", Foil" : ""}, Gewinn-Schätzung ${eur(cand.p)}${ov(cand)})${k === "ca" ? " – Cardmarket zieht schon an" : k === "gn" ? " – gute Nachzieh-Chance" : ""}`, ...(k ? rs(k) : {ok: false, q: ""})});
     } else {
       const us = byN([...(D.log || []).filter(e => e.d >= c7), ...(D.week || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
-      if (us) sig.push({t: `US-Spike ${pcTxt(us.ch)}${us.d ? " am " + dmy(us.d) : " in 7 Tagen"}${us.f ? " (Foil)" : ""}`, ok: false, q: ""});
+      if (us) sig.push({t: `US-Spike ${pcTxt(us.ch)}${us.d ? " am " + dmy(us.d) : " in 7 Tagen"}${us.f ? " (Foil)" : ""}${ov(us)}`, ok: false, q: ""});
     }
     const cm = byN([...(D.cmlog || []).filter(e => e.d >= c7), ...(D.cmweek || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
-    if (cm) sig.push({t: `Cardmarket-Spike ${pcTxt(cm.ch)}${cm.d ? " am " + dmy(cm.d) : " in 7 Tagen"}${cm.f ? " (Foil)" : ""}`, ok: false, q: ""});
+    if (cm) sig.push({t: `Cardmarket-Spike ${pcTxt(cm.ch)}${cm.d ? " am " + dmy(cm.d) : " in 7 Tagen"}${cm.f ? " (Foil)" : ""}${ov(cm)}`, ok: false, q: ""});
     const rg = (D.rg || []).find(e => e.o === c.oracle_id);
     if (rg) sig.push({t: `Reprint-Lücke: ${rg.set} für ${eur(rg.eur)} statt im Mittel ${eur(rg.ol)} für ältere Drucke${(rg.fl || []).includes("pc") ? " (Precon-Nachdruck, ungetestet)" : ""}`, ...rs("rg"), ok: !!R.rg?.ok && !!rg.safe && !(rg.fl || []).includes("pc")});
     const sr = (D.sr || []).find(e => e.o === c.oracle_id && !e.up);
     if (sr) sig.push({t: `Spoiler-Radar: ${sr.set} bringt ${sr.nn} neue ${sr.th}-Karten, diese ist seitdem kaum gestiegen`, ...rs("sr")});
     const dl = (DL?.items || []).filter(e => front(e.n) === fr).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
-    if (dl) sig.push({t: `Dauerläufer: Cardmarket steigt seit 90 Tagen stetig (${pcTxt(dl.ch)}${dl.f ? ", Foil" : ""})`, ...rs("dl")});
+    if (dl) sig.push({t: `Dauerläufer: Cardmarket steigt seit 90 Tagen stetig (${pcTxt(dl.ch)}${dl.f ? ", Foil" : ""}${ov(dl)})`, ...rs("dl")});
     const tn = byN(D.tnl)[0];
     if (tn) sig.push({t: "Turnier: Spielrate steigt (" + (tn.tn || []).map(x => `${x.f} ${x.old == null ? "neu" : String(x.old).replace(".", ",")} → ${String(x.now).replace(".", ",")} %`).join(", ") + ")", ok: false, q: ""});
     const yt = byN(D.ytl)[0];
@@ -857,7 +858,8 @@ function lookCalc(x) {
     const v = x.ref;
     cases.push({l: "vorsichtig", s: v, b: x.a30 ? "Ø der Cardmarket-Verkäufe der letzten 30 Tage – also kein Anstieg" : "heutiger Cardmarket-Preis – also kein Anstieg"});
     const half = x.usE && x.usE > v ? v + (x.usE - v) / 2 : null;
-    const hi = x.max90 && x.max90 > v ? x.max90 : null;
+    // 90-Tage-Hoch nur, wenn diese Version schon länger draußen ist (sonst zählt der Vorverkaufs-Preis)
+    const hi = x.max90 && x.max90 > v && lkDays(x.today, x.c.released_at) > 90 ? x.max90 : null;
     const m = Math.max(half || 0, hi || 0);
     cases.push(m > v ? {l: "mittel", s: m, b: m === half ? "halber Weg zum US-Preis" : "Höchstwert der letzten 90 Tage (Cardmarket-Trend)"}
       : {l: "mittel", s: v, b: "kein höherer Wert in Sicht (90-Tage-Hoch und US-Preis nicht höher)"});
