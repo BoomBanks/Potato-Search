@@ -76,9 +76,15 @@ details.flt{margin:4px 0}
 details.flt summary{color:var(--fg);padding:4px 0}
 .sig{background:var(--acc);color:#fff}
 .own{background:#e7a600;color:#1b1b1d}
-.lookbtn{float:right;margin-right:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;border-radius:20px;padding:4px 10px;font-size:14px;font-family:inherit;font-weight:600}
-.lookbtn.on{background:none;color:var(--acc)}
-.lsugg button{font-size:14px;padding:6px 10px}
+.gs{position:sticky;top:0;z-index:6;background:var(--bg);padding:6px 12px 8px;border-bottom:1px solid var(--line)}
+.gsin{position:relative;max-width:736px;margin:0 auto}
+.gsin input{padding-right:42px}
+#gx{position:absolute;right:2px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--mute);font-size:18px;padding:6px 12px;font-family:inherit}
+.links button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+.item.fs{padding:8px 10px}
+#qbar .note{max-width:736px;margin:6px auto 0;padding:6px 10px}
+.qf{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--fg)}
+.qf button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:8px;padding:4px 10px;white-space:nowrap}
 .lk{display:block}
 .lkgrid{display:flex;gap:10px;margin-top:8px}
 .lkimg{width:110px;height:auto;border-radius:6px;flex:none}
@@ -97,10 +103,13 @@ details.flt summary{color:var(--fg);padding:4px 0}
 <body>
 <header>
   <button class="theme" id="theme" title="Hell / Dunkel umschalten"></button>
-  <button class="lookbtn" id="lookbtn">🔎 Karte prüfen</button>
   <h1>MTG Spike Tool</h1>
   <div class="sub" id="upd">Lade Daten …</div>
 </header>
+<div class="gs"><div class="gsin">
+  <input id="gq" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="🔍 Karte suchen (alle Reiter + Scryfall)">
+  <button id="gx" hidden aria-label="Suche leeren">✕</button>
+</div><div id="qbar"></div></div>
 <main id="main"></main>
 <nav id="nav">
   <button data-t="spikes" class="on"><b>📈</b>Spikes</button>
@@ -161,9 +170,9 @@ const priceOf = e => "un" in e ? (e.nw ?? e.new) : e.eur;
 const cmRef = e => (e.cs && (e.cs[1] || e.cs[2])) || e.eur;
 const cmAbove = e => e.new != null && cmRef(e) != null && D?.fx && e.new * D.fx < cmRef(e);
 function match(e) {
+  if (q) return front(e.n) === q;   // aus der Suche angesprungen: genau diese Karte, alle anderen Filter ignorieren
   const pr = priceOf(e);
   return (stF === "all" || (stF === "only" ? isStaple(e) : !isStaple(e))) && (rlF === "all" || (rlF === "only" ? e.rl : !e.rl)) && (rarF === "all" || e.r === rarF) && (foilF === "all" || (foilF === "foil" ? e.f : !e.f))
-    && (!q || String(e.n || "").toLowerCase().includes(q))
     && (pMin == null || (pr != null && pr >= pMin)) && (pMax == null || (pr != null && pr <= pMax))
     && (yMin == null || (yearOf(e) != null && yearOf(e) >= yMin)) && (yMax == null || (yearOf(e) != null && yearOf(e) <= yMax))
     && (chMin == null || (gainOf(e) != null && gainOf(e) >= chMin / 100)) && (chMax == null || (gainOf(e) != null && gainOf(e) <= chMax / 100))
@@ -197,19 +206,12 @@ function sortBar(cm) {
   return `<div class="seg f"><span>Sortieren:</span>${opts.map(([v, l]) => `<button data-sort="${v}" class="${cur === v ? "on" : ""}">${l}${cur === v && dirTxt ? (sortD < 0 ? " ↓" : " ↑") : ""}</button>`).join("")}</div>`
     + (dirTxt ? `<div class="sub" style="margin:0 4px 4px">${dirTxt[sortD < 0 ? 0 : 1]} · nochmal tippen dreht um${cur === "rel" ? " · Datum der Druckversion" : ""}</div>` : "");
 }
-// Suchtreffer in allen Tabs zählen (gleiche Karte nur einmal)
-function hitsNote() {
-  if (!q || !D) return "";
-  const cnt = arr => new Set((arr || []).filter(match).map(e => front(e.n))).size;
-  const t = [["Spikes", [...(D.log || []), ...(D.week || [])]], ["CM-Spikes", [...(D.cmlog || []), ...(D.cmweek || [])]],
-             ["YouTube", D.ytl], ["Kandidaten", D.cand], ["Top-Ideen", D.top?.items], ["Reprint-Lücke", D.rg], ["Spoiler", D.sr], ["Turniere", D.tnl], ...(DL ? [["Dauerläufer", DL.items]] : [])];
-  return `<div class="note">Treffer für „${esc(q)}“: ${t.map(([l, a]) => `${l} <b>${cnt(a)}</b>`).join(" · ")}</div>`;
-}
 function filterBar(cm) {
   const b = (k, v, cur, label) => `<button data-${k}="${v}" class="${cur === v ? "on" : ""}">${label}</button>`;
   const n = [stF !== "all", rlF !== "all", rarF !== "all", foilF !== "all", pMin != null || pMax != null, yMin != null || yMax != null, chMin != null || chMax != null, hideOwn].filter(Boolean).length;
   const pv = v => v != null ? String(v).replace(".", ",") : "";
-  return `<div class="tools"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="🔍 Karte suchen (alle Tabs)" value="${esc(q)}"></div>` + hitsNote() + sortBar(cm) +
+  if (q) return "";   // auf eine Karte gefiltert: Sortieren/Filter ausblenden
+  return `<div class="tools"></div>` + sortBar(cm) +
     `<details class="flt"${fOpen ? " open" : ""}><summary>Filter${n ? ` (${n} aktiv)` : ""}</summary>
     <div class="seg f"><span>Staples (EDHREC Top ${(D?.settings?.staple ?? 2000).toLocaleString("de-DE")}):</span>${b("stf", "all", stF, "Alle")}${b("stf", "only", stF, "Nur Staples")}${b("stf", "hide", stF, "Staples ausblenden")}</div>
     <div class="seg f"><span>Reserved List:</span>${b("rlf", "all", rlF, "Alle")}${b("rlf", "only", rlF, "Nur RL")}${b("rlf", "hide", rlF, "RL ausblenden")}</div>
@@ -414,7 +416,7 @@ async function renderDL() {
   const s = DL.settings || {};
   const b = (v, l) => `<button data-dlus="${v}" class="${dlUS === v ? "on" : ""}">${l}</button>`;
   let items = filt(DL.items || [], {cm: true});
-  if (dlUS === "up") items = items.filter(e => e.uch != null && e.uch >= (s.us_up ?? 0.1));
+  if (q) {} else if (dlUS === "up") items = items.filter(e => e.uch != null && e.uch >= (s.us_up ?? 0.1));
   else if (dlUS === "nofall") items = items.filter(e => e.uch == null || e.uch > (s.us_down ?? -0.1));
   return filterBar(true) + `<div class="seg f"><span>US-Preis:</span>${b("all", "Egal")}${b("nofall", "fällt nicht")}${b("up", "steigt auch")}</div>
     <details class="note"><summary>Was zeigt dieser Tab? (${(DL.items || []).length} Karten, angezeigt ${items.length})</summary>Karten, deren <b>Cardmarket-Preis</b> (Trend) über ca. 90 Tage stetig steigt: heute mind. +${Math.round((s.min_change ?? 0.2) * 100)} % gegenüber vor 90 Tagen, jeder 30-Tage-Abschnitt höher als der davor, zwischendurch nie mehr als ${Math.round((s.max_drop ?? 0.15) * 100)} % unter dem bisherigen Höchststand und kein einzelner Tagessprung, der mehr als die Hälfte des Anstiegs ausmacht. Ab ${eur(s.min_eur ?? 5)} – den Preisbereich stellst du oben im Filter ein („Preis Cardmarket €“).<br>
@@ -545,7 +547,7 @@ function renderRG() {
   const s = D.rg_set || {};
   const b = (v, l) => `<button data-rgsafe="${v}" class="${rgSafe === v ? "on" : ""}">${l}</button>`;
   let items = filt(D.rg);
-  if (rgSafe === "safe") items = items.filter(e => e.safe);
+  if (rgSafe === "safe" && !q) items = items.filter(e => e.safe);
   return filterBar() + `<div class="seg f"><span>Weniger gespielt / öfter nachgedruckt / Sammlerware:</span>${b("all", "Anzeigen")}${b("safe", "Ausblenden")}</div>
     <details class="note"><summary>Was zeigt dieser Bereich? (${D.rg.length} Karten, angezeigt ${items.length})</summary>Langfristige Kaufideen (Haltedauer eher 1–2 Jahre): Ein viel gespielter Commander-Staple wurde in den letzten ${Math.round((s.max_age ?? 365) / 30.4)} Monaten in einem <b>Masters-Set</b>, einem <b>Bonusblatt</b> oder einem <b>Commander-Deck</b> nachgedruckt, und der neue Druck kostet auf Cardmarket höchstens ${Math.round((s.max_gap ?? 0.7) * 100)} % der älteren Drucke. Solche Lücken haben sich früher oft wieder geschlossen (Auswertung von 18 Fällen: nach 18–24 Monaten 14 mit mind. +50 %). Normale Sets wie Modern Horizons zählen nicht – dort fielen die Preise oft weiter.<br>
     Regeln: neuer Druck ab ${eur(s.min_eur ?? 5)}, EDHREC-Platz bis ${(s.rank ?? 5000).toLocaleString("de-DE")}, Gewinn als Beilage mind. ${eur(s.min_profit ?? 3)}. Ältere Drucke = der günstigste normale Druck pro Set (ohne Promos, Secret Lair, Showcase, randlose Versionen und „The List“), davon der mittlere Wert.<br>
@@ -572,7 +574,7 @@ function renderSR() {
   const s = D.sr_set || {}, th = D.sr_th || [];
   const b = (v, l) => `<button data-sronly="${v}" class="${srOnly === v ? "on" : ""}">${l}</button>`;
   let items = filt(D.sr);
-  if (srOnly === "notup") items = items.filter(e => !e.up && !e.rp);
+  if (srOnly === "notup" && !q) items = items.filter(e => !e.up && !e.rp);
   return filterBar() + `<div class="seg f"><span>Zeigen:</span>${b("all", "Alle")}${b("notup", "Nur noch nicht gestiegen")}</div>
     <details class="note"><summary>Was zeigt dieser Bereich? (${D.sr.length} Karten, ${th.length} Themen, angezeigt ${items.length})</summary>Wenn ein neues Set viele Karten eines Kreaturtyps (z. B. Wale, Kraken) oder einer Mechanik bringt, steigen oft ältere Commander-Karten, die dazu passen. Das Tool liest jeden Tag die Karten neuer und noch nicht erschienener Sets bei Scryfall (Sets der letzten ${Math.round((s.recent ?? 21) / 7)} Wochen und kommende), sucht Typen/Mechaniken, die mind. ${s.min_new ?? 3}× vorkommen und mind. ${s.lift ?? 4}× so häufig sind wie sonst, und zeigt ältere Karten damit (ab ${eur(s.min_eur ?? 3)}, EDHREC-Platz bis ${(s.rank ?? 15000).toLocaleString("de-DE")}, höchstens ${s.per_theme ?? 25} pro Thema).<br>
     Daneben steht, wie sich der Cardmarket-Preis seit dem ersten Spoiler entwickelt hat. <b>Noch nicht gestiegen</b> = unter +${Math.round((s.risen ?? 0.1) * 100)} %.<br>
@@ -621,7 +623,7 @@ function resultNote() {
 }
 
 async function renderWatch() {
-  const ids = Object.keys(watch);
+  const ids = Object.keys(watch).filter(id => !q || front(watch[id].n) === q);
   if (!ids.length) return `<div class="empty">Noch nichts markiert.<br>Tippe bei einer Karte auf ★, um sie zu beobachten.</div>`;
   if (!PRICES) { try { PRICES = await (await fetch("prices.json?" + Date.now())).json(); } catch { PRICES = {}; } }
   return wantsBox(ids.map(id => ({n: watch[id].n})), "watch") + ids.map(id => {
@@ -665,6 +667,7 @@ function renderLedger(prefill = {}) {
     </form>`;
   if (!ledger.length) h += `<div class="empty">Noch keine Einträge.</div>`;
   ledger.forEach((x, i) => {
+    if (q && front(x.name) !== q) return;
     const p = profitOf(x);
     h += `<div class="item"><div class="body">
       <div class="top"><div class="name">${esc(x.name)}</div><span class="meta">${esc(x.date)}</span></div>
@@ -684,9 +687,9 @@ const num = v => { const n = parseFloat(String(v ?? "").replace(",", ".")); retu
 // ---------------- 🔎 Karte prüfen: beliebige Karte suchen -> Ampel, Fakten, Gewinnrechnung ----------------
 // Live von Scryfall: Namensvorschläge, alle Drucke, aktuelle Preise. Aus dem täglichen Lauf: look/<x>.json
 // (CM-Verkäufe Ø, Verlauf 30/90 Tage, Höchstwert 90 Tage) und look/tn.json (Turnier-Spielraten).
-const LK = {q: "", sugg: [], prints: [], id: null, foil: false, buy: null, n: store.get("lookN", 1) || 1, loading: false, err: ""};
+const LK = {q: "", prints: [], id: null, foil: false, buy: null, n: store.get("lookN", 1) || 1, loading: false, err: ""};
 const LOOKC = {};
-let TNR = null, lkTimer = null, lkSeq = 0;
+let TNR = null;
 const LK_SKIP = new Set(["promo", "memorabilia", "funny", "token", "minigame", "treasure_chest", "alchemy", "vanguard"]);
 const LK_FX = new Set(["showcase", "extendedart", "etched", "inverted", "shatteredglass", "fullart"]);
 const lkSpecial = p => !!(p.promo || p.border_color === "borderless" || p.full_art || p.variation || (p.frame_effects || []).some(x => LK_FX.has(x)));
@@ -707,27 +710,9 @@ async function lookShard(id) {
   if (!(k in LOOKC)) { try { LOOKC[k] = await (await fetch(`look/${k}.json?` + (D?.today || Date.now()))).json(); } catch { LOOKC[k] = null; } }
   return LOOKC[k];
 }
-async function lookSuggest() {
-  const q = LK.q.trim(), my = ++lkSeq;
-  if (q.length < 2) { LK.sugg = []; lookSuggDraw(); return; }
-  try {
-    const j = await sfGet("/cards/autocomplete?q=" + encodeURIComponent(q));
-    if (my !== lkSeq) return;
-    LK.sugg = (j?.data || []).slice(0, 12);
-    LK.err = "";
-  } catch { if (my === lkSeq) { LK.sugg = []; LK.err = "Scryfall ist gerade nicht erreichbar – bitte gleich nochmal versuchen."; } }
-  lookSuggDraw();
-}
-function lookSuggDraw() {
-  const el = $("#lsugg");
-  if (!el) return;
-  el.innerHTML = (LK.err && !LK.sugg.length ? `<div class="row meta">${esc(LK.err)}</div>` : "")
-    + (LK.sugg.length ? `<div class="links lsugg">${LK.sugg.map(n => `<button data-lpick="${esc(n)}">${esc(n)}</button>`).join("")}</div>`
-      : LK.typing && LK.q.trim().length >= 2 && !LK.err ? `<div class="row meta">Keine passende Karte (Name auf Englisch eingeben).</div>` : "");
-}
 // Karte öffnen: per Name (Vorschlag) oder per Scryfall-ID (🔎 bei einer Karte in den Listen)
 async function lookOpen(name, id, foil) {
-  LK.loading = true; LK.err = ""; LK.sugg = []; LK.buy = null; LK.typing = false; lkSeq++;
+  LK.loading = true; LK.err = ""; LK.buy = null;
   tab = "look"; render();
   try {
     if (!name && id) { const c = await sfGet("/cards/" + encodeURIComponent(id)); name = c?.name; }
@@ -969,21 +954,115 @@ function lookRefresh() {   // nur Ampel + Rechnung neu (Eingabefelder behalten d
   if (b) b.innerHTML = lookCalcHTML(x, k);
 }
 function renderLook() {
-  let h = `<div class="tools"><input id="lq" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="🔎 Kartenname (Englisch) eintippen …" value="${esc(LK.q)}"></div>
-    <div id="lsugg"></div>`;
+  let h = gq.trim().length >= 2 ? `<div class="seg"><button data-gback="1">← zurück zu den Suchtreffern</button></div>` : "";
   if (LK.loading) h += `<div class="empty">Lade Karte …</div>`;
   else if (LK.err && !LK.id) h += `<div class="note">${esc(LK.err)}</div>`;
   else if (LK.id) h += lookResultHTML();
-  else h += `<div class="note">Tippe einen Kartennamen ein und wähle ihn aus. Du siehst dann eine Ampel mit Gründen, die wichtigsten Fakten und eine Gewinnrechnung.<br>
-    Preise und Drucke kommen live von Scryfall; Verlauf und Cardmarket-Verkäufe aus dem täglichen Lauf (für Karten ab ca. 3 €).<br>
-    Tipp: In allen Listen öffnet „🔎 Prüfen“ eine Karte direkt hier.</div>`;
+  else h += `<div class="note">Tippe oben in die Suchleiste einen Kartennamen ein und tippe bei der Karte auf „🔎 Prüfen“. Du siehst dann eine Ampel mit Gründen, die wichtigsten Fakten und eine Gewinnrechnung.</div>`;
   return h;
+}
+
+// ---------------- 🔍 Globale Suche: Karte in allen Reitern finden ----------------
+let gq = "", prevTab = "spikes", gTimer = null, gSeq = 0, gSf = [], gSfState = "", gKeys = new Set(), qName = "", dlLoading = false;
+// Vergleich ohne Groß/Klein, Akzente und Apostrophe ("ulas" findet "Ula's")
+const norm = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/['\u2019`"]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+function findSources() {
+  const S = [], add = (t, sub, lbl, arr, nameOf = e => e.n) => S.push({t, sub, lbl, arr: arr || [], nameOf});
+  if (D) {
+    add("spikes", "log", "📈 Spikes · 30 Tage", D.log);
+    add("spikes", "week", "📈 Spikes · 7 Tage", D.week);
+    add("cm", "log", "🇪🇺 CM-Spikes · 30 Tage", D.cmlog);
+    add("cm", "week", "🇪🇺 CM-Spikes · 7 Tage", D.cmweek);
+    add("hype", "spoiler", "📡 Hype · Spoiler", D.sr);
+    add("hype", "tn", "📡 Hype · Turniere", D.tnl);
+    add("hype", "yt", "📡 Hype · YouTube", D.ytl);
+    add("cand", "top", "🎯 Kandidaten · Top-Ideen", [...(D.top?.items || []), ...(D.top?.watch || [])]);
+    add("cand", "short", "🎯 Kandidaten · Kurzfristig", D.cand);
+    add("cand", "long", "🎯 Kandidaten · Reprint-Lücke", D.rg);
+  }
+  if (DL) add("dl", "", "📊 Dauerläufer", DL.items);
+  add("watch", "", "⭐ Watchlist", Object.entries(watch).map(([id, w]) => ({...w, id})));
+  add("ledger", "", "💶 Käufe", ledger, e => e.name);
+  return S;
+}
+function findGroups(qq) {
+  const G = new Map();
+  for (const s of findSources()) for (const e of s.arr) {
+    const n = s.nameOf(e);
+    if (!n || !norm(n).includes(qq)) continue;
+    const k = front(n);
+    let g = G.get(k);
+    if (!g) G.set(k, g = {k, n, tabs: new Map()});
+    if (!g.img && e.img) { g.img = e.img; g.s = e.s; }
+    if (!g.s && e.s) g.s = e.s;
+    if (!g.id && e.id) g.id = e.id;
+    const p = "un" in e ? (e.nw ?? e.new) : (e.eur ?? e.p0);
+    if (g.p == null && p != null) g.p = p;
+    g.tabs.set(s.t + "|" + s.sub, s);
+  }
+  const st = g => norm(g.n).startsWith(qq) ? 0 : 1;
+  return [...G.values()].sort((a, b) => st(a) - st(b) || b.tabs.size - a.tabs.size || a.n.localeCompare(b.n, "de"));
+}
+function findItem(g) {
+  return `<div class="item">${g.img ? `<img loading="lazy" src="${esc(g.img)}" alt="">` : ""}<div class="body">
+    <div class="name">${esc(g.n)}</div>
+    <div class="meta">${[g.s ? esc(g.s) : "", g.p != null ? "Cardmarket " + eur(g.p) : ""].filter(Boolean).join(" · ")}</div>
+    <div class="row meta">Steht in:</div>
+    <div class="links">${[...g.tabs.values()].map(s => `<button class="go" data-go="${s.t}|${s.sub}" data-gn="${esc(g.n)}">${s.lbl}</button>`).join("")}
+      ${g.id ? `<button data-look="${esc(g.id)}">🔎 Prüfen</button>` : `<button data-lpick="${esc(g.n)}">🔎 Prüfen</button>`}</div>
+  </div></div>`;
+}
+function findSfHTML() {
+  if (gSfState === "load") return `<div class="row meta">Suche bei Scryfall …</div>`;
+  if (gSfState === "err") return `<div class="note">Scryfall ist gerade nicht erreichbar – bitte gleich nochmal versuchen.</div>`;
+  const rest = gSf.filter(n => !gKeys.has(front(n)));
+  if (!rest.length) return `<div class="row meta" style="margin:0 4px">${gSf.length ? "Keine weiteren Karten." : "Keine passende Karte bei Scryfall (Name auf Englisch eingeben)."}</div>`;
+  return rest.map(n => `<div class="item fs"><div class="body"><div class="top"><div class="name">${esc(n)}</div>
+    <div class="links" style="margin:0"><button data-lpick="${esc(n)}">🔎 Prüfen</button></div></div>
+    <div class="meta">in keinem Reiter</div></div></div>`).join("");
+}
+function renderFind() {
+  const qq = norm(gq);
+  if (!DL && !dlLoading) {   // Dauerläufer einmal nachladen, dann Treffer neu zeigen
+    dlLoading = true;
+    fetch("dl.json?" + Date.now()).then(r => r.json()).then(j => DL = j).catch(() => DL = {ok: false, items: []})
+      .finally(() => { if (tab === "find") $("#main").innerHTML = renderFind(); });
+  }
+  const gs = findGroups(qq);
+  gKeys = new Set(gs.map(g => g.k));
+  const MAX = 40;
+  let h = `<h2>In deinen Reitern${gs.length ? ` (${gs.length})` : ""}</h2>`;
+  if (!D) h += `<div class="row meta" style="margin:0 4px">Daten werden noch geladen …</div>`;
+  h += gs.length ? gs.slice(0, MAX).map(findItem).join("") + (gs.length > MAX ? `<div class="note">Nur die ersten ${MAX} Karten – Suchbegriff genauer eingeben.</div>` : "")
+    : `<div class="note">„${esc(gq.trim())}“ steht gerade in keinem Reiter.</div>`;
+  h += `<h2>Weitere Karten (Scryfall)</h2><div id="fsf">${findSfHTML()}</div>`;
+  return h;
+}
+async function doFind() {
+  const v = gq.trim();
+  if (norm(v).length < 2) { if (tab === "find") { tab = prevTab; render(); } return; }
+  if (tab !== "find") { if (tab !== "look") prevTab = tab; tab = "find"; }
+  const my = ++gSeq;
+  gSf = []; gSfState = "load";
+  render();
+  try {
+    const j = await sfGet("/cards/autocomplete?q=" + encodeURIComponent(v));
+    if (my !== gSeq) return;
+    gSf = (j?.data || []).slice(0, 12); gSfState = "";
+  } catch { if (my !== gSeq) return; gSfState = "err"; }
+  const el = tab === "find" && $("#fsf");
+  if (el) el.innerHTML = findSfHTML();
+}
+// Hinweis oben im Reiter, wenn aus der Suche auf eine Karte gefiltert
+function qHint() {
+  return q ? `<div class="note qf"><span>🔍 Gefiltert auf <b>${esc(qName || q)}</b></span><button data-qclear="1">✕ Filter aufheben</button></div>` : "";
 }
 
 async function render(prefill) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
-  $("#lookbtn").classList.toggle("on", tab === "look");
-  if (tab === "look") { $("#main").innerHTML = renderLook(); lookSuggDraw(); window.scrollTo(0, 0); return; }
+  $("#qbar").innerHTML = tab === "find" || tab === "look" ? "" : qHint();
+  if (tab === "look") { $("#main").innerHTML = renderLook(); window.scrollTo(0, 0); return; }
+  if (tab === "find") { $("#main").innerHTML = renderFind(); window.scrollTo(0, 0); return; }
   if (!D && tab !== "ledger" && tab !== "watch") { $("#main").innerHTML = `<div class="empty">Daten werden geladen …</div>`; return; }
   const m = $("#main");
   if (tab === "spikes") m.innerHTML = renderSpikes();
@@ -1000,8 +1079,26 @@ document.addEventListener("click", ev => {
   const t = ev.target.closest("button");
   if (!t) return;
   if (t.id === "theme") { const dark = document.documentElement.classList.toggle("dark"); store.set("theme", dark ? "dark" : "light"); t.textContent = dark ? "☀️" : "🌙"; return; }
-  if (t.dataset.t) { tab = t.dataset.t; render(); return; }
-  if (t.id === "lookbtn") { tab = "look"; render(); if (!LK.id) setTimeout(() => $("#lq")?.focus(), 50); return; }
+  if (t.dataset.t) { tab = t.dataset.t; q = ""; render(); return; }
+  if (t.id === "gx") { gq = ""; $("#gq").value = ""; t.hidden = true; ++gSeq; clearTimeout(gTimer); if (tab === "find") { tab = prevTab; render(); } $("#gq").focus(); return; }
+  if (t.dataset.gback) { doFind(); return; }
+  if (t.dataset.qclear) { q = ""; render(); return; }
+  if (t.dataset.go) {   // aus der Suche in einen Reiter springen, auf die Karte gefiltert
+    const [tt, sub] = t.dataset.go.split("|");
+    q = front(t.dataset.gn); qName = t.dataset.gn;
+    if (tt === "spikes") spikeView = sub;
+    else if (tt === "cm") cmView = sub;
+    else if (tt === "hype") { hypeView = sub; store.set("hypeView", hypeView); }
+    else if (tt === "cand") { candView = sub; store.set("candView2", candView); }
+    tab = tt; $("#gq").blur();
+    render().then(() => {   // zur Karte scrollen (mit Tages-Überschrift), unter der festen Suchleiste
+      const it = $("#main .item");
+      if (!it) return;
+      const el = it.previousElementSibling?.tagName === "H2" ? it.previousElementSibling : it;
+      window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + scrollY - $(".gs").offsetHeight - 6));
+    });
+    return;
+  }
   if (t.dataset.lpick) { lookOpen(t.dataset.lpick); return; }
   if (t.dataset.look) { lookOpen(null, t.dataset.look, t.dataset.lfoilx === "1"); return; }
   if (t.dataset.lfoil) { LK.foil = t.dataset.lfoil === "1"; LK.buy = null; render(); return; }
@@ -1070,7 +1167,7 @@ document.addEventListener("input", ev => {
 
 document.addEventListener("input", ev => {   // Karte prüfen: Namensvorschläge, Einkaufspreis, Bestellgröße
   const el = ev.target;
-  if (el.id === "lq") { LK.q = el.value; LK.typing = true; clearTimeout(lkTimer); lkTimer = setTimeout(lookSuggest, 250); }
+  if (el.id === "gq") { gq = el.value; $("#gx").hidden = !gq; clearTimeout(gTimer); gTimer = setTimeout(doFind, 250); }
   else if (el.id === "lbuy") { LK.buy = num(el.value); lookRefresh(); }
   else if (el.id === "ln") { const n = num(el.value); LK.n = n && n >= 1 ? Math.round(n) : 1; store.set("lookN", LK.n); lookRefresh(); }
 });
@@ -1082,19 +1179,11 @@ document.addEventListener("change", async ev => {
   else if (c && !(c.finishes || []).some(f => f === "foil" || f === "etched")) LK.foil = false;
   await lookShard(LK.id); render();
 });
-document.addEventListener("keydown", ev => {
-  if (ev.key === "Enter" && ev.target.id === "lq") {
-    ev.preventDefault(); ev.target.blur();
-    const v = LK.q.trim().toLowerCase();
-    const hit = LK.sugg.find(n => n.toLowerCase() === v) || LK.sugg[0];
-    if (hit) lookOpen(hit); else if (v.length >= 2) lookOpen(LK.q.trim());
-  }
+document.addEventListener("focusin", ev => {   // Suchleiste antippen: vorhandene Suche wieder zeigen
+  if (ev.target.id === "gq" && gq.trim().length >= 2 && tab !== "find") doFind();
 });
 document.addEventListener("keydown", ev => {   // Enter / Such-Taste am Handy: Feld verlassen -> Suche anwenden
-  if (ev.key === "Enter" && ["q", "pmin", "pmax", "ymin", "ymax", "chmin", "chmax"].includes(ev.target.id)) ev.target.blur();
-});
-document.addEventListener("input", ev => {
-  if (ev.target.id === "q" && !ev.target.value && q) { q = ""; render(); }
+  if (ev.key === "Enter" && ["gq", "pmin", "pmax", "ymin", "ymax", "chmin", "chmax"].includes(ev.target.id)) ev.target.blur();
 });
 document.addEventListener("toggle", ev => {
   if (ev.target.dataset && ev.target.dataset.wants) wantsOpen = ev.target.open ? ev.target.dataset.wants : null;
@@ -1102,8 +1191,7 @@ document.addEventListener("toggle", ev => {
 }, true);
 document.addEventListener("change", ev => {
   const el = ev.target;
-  if (el.id === "q") { q = el.value.trim().toLowerCase(); render(); }
-  else if (el.id === "pmin" || el.id === "pmax") {
+  if (el.id === "pmin" || el.id === "pmax") {
     pMin = num($("#pmin").value); pMax = num($("#pmax").value);
     store.set("pMin", pMin); store.set("pMax", pMax); render();
   } else if (el.id === "ymin" || el.id === "ymax") {
