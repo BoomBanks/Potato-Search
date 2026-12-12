@@ -43,6 +43,7 @@ jobs:
             git show origin/daten:rglog.json > store/rglog.json || rm -f store/rglog.json
             git show origin/daten:srlog.json > store/srlog.json || rm -f store/srlog.json
             git show origin/daten:tourn.json > store/tourn.json || rm -f store/tourn.json
+            git show origin/daten:sealed.json.gz > store/sealed.json.gz || rm -f store/sealed.json.gz
           fi
 
       - name: Daten auswerten

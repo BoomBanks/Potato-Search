@@ -113,6 +113,11 @@ SR_OUTCOME_DAYS = (7, 30, 90)   # Bilanz nach 7 / 30 / 90 Tagen
 SR_LOG_KEEP = 200
 SR_STOP = {"aura", "equipment", "vehicle", "saga", "plains", "island", "swamp", "mountain", "forest",
            "human", "soldier", "wizard", "warrior", "cleric", "rogue", "shaman", "knight"}
+SF_MAX_AGE_DAYS = 365           # "Set fällt noch": nur Sets, die höchstens 12 Monate draußen sind
+SF_MIN_EUR = 2.0                # nur Karten, die vor 30 Tagen auf Cardmarket mind. 2 EUR kosteten (kein Kleinkram)
+SF_MIN_N = 8                    # Set braucht mind. 8 solche Karten
+SF_FALL = -0.05                 # Set "fällt noch", wenn der Cardmarket-Preis im Mittel (Median) in 30 Tagen um mind. 5 % fiel
+SEALED_KEEP_DAYS = 400          # Display-Preise gut 1 Jahr aufheben (nur gespeichert, noch nicht angezeigt)
 LOOK_MIN_EUR = 3.0              # Kartensuche: Zusatzdaten (Verlauf, CM-Verkäufe) für Karten ab ca. 3 EUR (CM oder US umgerechnet)
 MJ = "https://mtgjson.com/api/v5/"
 STORE = "store"                 # wird im Branch "daten" aufbewahrt
@@ -237,6 +242,74 @@ def cm_guide():
         return {}
 
 
+def cm_list(name):
+    """Cardmarket-Produktliste (products_singles_1 / products_nonsingles_1). Fehler -> []."""
+    try:
+        r = requests.get(f"https://downloads.s3.cardmarket.com/productCatalog/productList/{name}_1.json",
+                         headers=UA, timeout=300)
+        r.raise_for_status()
+        js = r.json()
+        items = js.get("products") or next((v for v in js.values() if isinstance(v, list)), [])
+        print(f"Cardmarket-Produktliste {name}: {len(items)} Einträge; Felder: {sorted(items[0])[:12] if items else '-'}")
+        return items
+    except Exception as ex:
+        print(f"Cardmarket-Produktliste {name} nicht geladen:", ex)
+        return []
+
+
+SEALED_RE = re.compile(r"booster (box|display)|display", re.I)
+SEALED_SKIP = re.compile(r"\bcase\b|bundle|prerelease|starter|deck|kit|sleeve|tin\b|blister|empty|leer", re.I)
+
+
+def sealed_prices(guide, cards, today):
+    """Speichert täglich den Cardmarket-Trend aller Booster-Displays (nur sammeln, noch keine Anzeige).
+    Später prüfen wir damit, ob billige/fallende Displays (= viel geöffnet) etwas über die Kartenpreise verraten.
+    Datei: {"p": {idProduct: {"n": Name, "e": idExpansion, "s": Set-Name, "c": Kategorie, "t": {Datum: Trend}}}}"""
+    path = f"{STORE}/sealed.json.gz"
+    data = load(path, {"p": {}})
+    if not guide:
+        return
+    try:
+        ns = cm_list("products_nonsingles")
+        if not ns:
+            return
+        # idExpansion -> Set-Name über die Einzelkarten (Scryfall kennt die Cardmarket-Produkt-ID jeder Karte)
+        cm2set = {c["cmid"]: c["s"] for c in cards.values() if c.get("cmid")}
+        votes = {}
+        for x in cm_list("products_singles"):
+            sname = cm2set.get(x.get("idProduct"))
+            if sname and x.get("idExpansion"):
+                v = votes.setdefault(x["idExpansion"], {})
+                v[sname] = v.get(sname, 0) + 1
+        exp2set = {k: max(v, key=v.get) for k, v in votes.items()}
+        n_new = n_price = 0
+        for x in ns:
+            nm = x.get("name") or ""
+            cat = x.get("categoryName") or ""
+            if not SEALED_RE.search(nm + " " + cat) or SEALED_SKIP.search(nm):
+                continue
+            pid = x.get("idProduct")
+            g = guide.get(pid)
+            tr = num((g or {}).get("trend")) or num((g or {}).get("avg7"))
+            if not pid or not tr:
+                continue
+            e = data["p"].setdefault(str(pid), {"t": {}})
+            if not e.get("n"):
+                n_new += 1
+            e.update({"n": nm, "e": x.get("idExpansion"), "s": exp2set.get(x.get("idExpansion")), "c": cat})
+            e["t"][today] = tr
+            n_price += 1
+        cut = (dt.date.fromisoformat(today) - dt.timedelta(days=SEALED_KEEP_DAYS)).isoformat()
+        for e in data["p"].values():
+            e["t"] = {d: v for d, v in e["t"].items() if d >= cut}
+        data["p"] = {k: e for k, e in data["p"].items() if e["t"]}
+        save(path, data, gz=True)
+        print(f"Display-Preise gespeichert: {n_price} heute ({n_new} neu), {sum(1 for e in data['p'].values() if e.get('s'))} "
+              f"mit Set zugeordnet, {len(exp2set)} Cardmarket-Erweiterungen erkannt")
+    except Exception as ex:   # darf das restliche Tool nie stoppen
+        print("Display-Preise übersprungen:", ex)
+
+
 def cm_sales(g, foil, has_foil_us):
     """Durchschnitt der Verkäufe [gestern, 7 Tage, 30 Tage] für Normal oder Foil – oder None."""
     if not g or (foil and not has_foil_us):
@@ -269,7 +342,41 @@ def look_stats(row, today):
     return out
 
 
-def mj_series(cards, today, keep=(), look_ids=None, look_out=None):
+def set_trend_add(acc, card, series, today):
+    """Merkt sich für "Set fällt noch" die 30/60-Tage-Veränderung des Cardmarket-Preises (Non-Foil) einer Karte."""
+    rd = card.get("rd")
+    if not rd or not series or rd > today:
+        return
+    t = dt.date.fromisoformat(today)
+    if (t - dt.date.fromisoformat(rd)).days > SF_MAX_AGE_DAYS:
+        return
+    ds = sorted(series)
+    if ds[-1] < (t - dt.timedelta(days=3)).isoformat():
+        return
+    p0 = series[ds[-1]]
+    p30 = value_at(series, (t - dt.timedelta(days=30)).isoformat())
+    p60 = value_at(series, (t - dt.timedelta(days=60)).isoformat())
+    if not p0 or not p30 or p30 < SF_MIN_EUR:
+        return
+    a = acc.setdefault(card.get("s") or "?", {"c30": [], "c60": [], "rd": rd})
+    a["rd"] = min(a["rd"], rd)
+    a["c30"].append(p0 / p30 - 1)
+    if p60 and p60 >= SF_MIN_EUR:
+        a["c60"].append(p0 / p60 - 1)
+
+
+def set_trends(acc):
+    """{Set-Name: {"m30", "m60", "n", "rd"}} für junge Sets; "Set fällt noch" entscheidet die Webseite (SF_FALL)."""
+    out = {}
+    for name, a in acc.items():
+        if len(a["c30"]) >= SF_MIN_N:
+            out[name] = {"m30": round(median(a["c30"]), 3),
+                         "m60": round(median(a["c60"]), 3) if len(a["c60"]) >= SF_MIN_N else None,
+                         "n": len(a["c30"]), "rd": a["rd"]}
+    return out
+
+
+def mj_series(cards, today, keep=(), look_ids=None, look_out=None, set_acc=None):
     """MTGJSON-Preise der letzten ~90 Tage, nur für Dauerläufer: {scryfall_id: {"c","cf","u","uf": {datum: preis}}}
     c/cf = Cardmarket-Trend (EUR) normal/Foil, u/uf = TCGplayer (USD). Fehler -> {} (Tab bleibt dann leer).
     look_ids/look_out: für diese Karten zusätzlich die Kurzfassung (look_stats) in look_out ablegen (Kartensuche)."""
@@ -280,6 +387,8 @@ def mj_series(cards, today, keep=(), look_ids=None, look_out=None):
     if os.environ.get("MJ_FILE"):   # nur zum Testen: fertige Datei statt Download
         rows = load(os.environ["MJ_FILE"], {})
         for sid, row in rows.items():
+            if set_acc is not None and sid in cards:
+                set_trend_add(set_acc, cards[sid], row.get("c"), today)
             if sid in look_ids:
                 look_out[sid] = look_stats(row, today)
         return {sid: row for sid, row in rows.items() if sid in cards and (sid in keep
@@ -309,6 +418,11 @@ def mj_series(cards, today, keep=(), look_ids=None, look_out=None):
                        for k, s in (("c", cm.get("normal")), ("cf", cm.get("foil")),
                                     ("u", tc.get("normal")), ("uf", tc.get("foil"))) if s}
                 n += 1
+                if set_acc is not None:
+                    try:
+                        set_trend_add(set_acc, cards[sid], row.get("c"), today)
+                    except Exception:
+                        pass
                 if sid in look_ids:
                     try:
                         look_out[sid] = look_stats(row, today)
@@ -1397,7 +1511,10 @@ def main():
     look_ids = {cid for cid, s_ in snap.items()
                 if max(s_[2] or 0, s_[3] or 0, (s_[0] or 0) * fx, (s_[1] or 0) * fx) >= LOOK_MIN_EUR}
     look_mj = {}
-    mj = mj_series(cards, today, keep={e["id"] for e in rg}, look_ids=look_ids, look_out=look_mj)
+    sf_acc = {}
+    mj = mj_series(cards, today, keep={e["id"] for e in rg}, look_ids=look_ids, look_out=look_mj, set_acc=sf_acc)
+    sf = set_trends(sf_acc)
+    print(f"Set-Trend: {len(sf)} junge Sets, davon {sum(1 for v in sf.values() if v['m30'] <= SF_FALL)} fallen noch")
     for e in rg:
         e["tr"], e["w"] = rg_trend((mj.get(e["id"]) or {}).get("c") or {}, today)
         e["l"] = {"fall": "r", "flat": "g", "up": "g"}.get(e["tr"], "y")
@@ -1653,6 +1770,8 @@ def main():
         prices[cid] = [c["n"], c["s"], s[0], s[1], s[2], s[3], w[0], w[2], c["rl"],
                        estimate(s[2], w[2], s[0], w[0], fx)[0], estimate(s[3], w[3], s[1], w[1], fx)[0]]
 
+    sealed_prices(guide, cards, today)
+
     # Kartensuche: Zusatzdaten je Karte, aufgeteilt nach erstem Zeichen der Scryfall-ID (16 kleine Dateien)
     try:
         save_look(look_ids, look_mj, cards, guide, today)
@@ -1689,6 +1808,7 @@ def main():
         "rl_avg": rl_avg, "res": res,
         "log": [e for e in log if e["d"] >= (tday - dt.timedelta(days=LOG_SHOW_DAYS)).isoformat()], "week": week, "cand": cand, "ytl": ytl, "yt_info": yt_info, "tnl": tnl, "tn_info": tn_info,
         "rg": rg, "rg_res": rg_res, "rg_logged": len(rglog), "rg_from": min((x["d"] for x in rglog), default=None),
+        "sf": sf, "sf_set": {"fall": SF_FALL, "max_age": SF_MAX_AGE_DAYS, "min_eur": SF_MIN_EUR, "min_n": SF_MIN_N},
         "top": top, "sr": sr, "sr_th": sr_th, "sr_res": sr_res, "sr_logged": len(srlog), "sr_from": min((x["d"] for x in srlog), default=None),
         "sr_set": {"recent": SR_RECENT_DAYS, "min_new": SR_MIN_NEW, "lift": SR_MIN_LIFT, "min_eur": SR_MIN_EUR,
                    "rank": SR_RANK, "per_theme": SR_PER_THEME, "risen": SR_RISEN},
