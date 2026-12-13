@@ -1161,8 +1161,12 @@ function lsParse(txt) {
   });
   // Set-Name direkt hinter einer Karte (z. B. "Time Spiral", "Future Sight") ist keine eigene Karte
   const keep = hits.filter((h, x) => {
-    const p = hits[x - 1];
-    if (!p || !N.sets.has(h.k) || p.k === h.k) return true;
+    const p = hits[x - 1], pre = lines[h.li].slice(0, h.a).trimEnd();
+    // "Foil" ist auch ein Kartenname – als Zelle neben einer anderen Karte ist es die Foil-Angabe
+    if (h.k === "foil" && !(h.i === 1 && /^\d{1,3}x?$/.test(h.tk[0].w)) && (h.tk.length > 1 || (p && p.li >= h.li - 6))) return false;
+    if (!N.sets.has(h.k)) return true;
+    if (/[(\[]$/.test(pre)) return false;   // Set-Name in Klammern, z. B. "(Urza's Saga)"
+    if (!p || p.k === h.k) return true;
     if (p.li === h.li) return false;
     return !(h.li === p.li + 1 && h.tk.length === h.j - h.i);
   });
