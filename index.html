@@ -823,7 +823,7 @@ function lookData(S = LK) {   // S: Zustand einer Karte (Prüf-Seite = LK, Liste
     const cand = byN(D.cand).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
     if (cand) {
       const k = caF(cand) ? "ca" : gnF(cand) ? "gn" : null;
-      sig.push({ty: "cand", t: `Kandidat (US-Spike ${pcTxt(cand.ch)}${cand.f ? ", Foil" : ""}, Gewinn-Schätzung ${eur(cand.p)}${ov(cand)})${k === "ca" ? " – Cardmarket zieht schon an" : k === "gn" ? " – gute Nachzieh-Chance" : ""}`, ...(k ? rs(k) : {ok: false, q: ""})});
+      sig.push({ty: "cand", same: cand.id === c.id && !!cand.f === !!foil, t: `Kandidat (US-Spike ${pcTxt(cand.ch)}${cand.f ? ", Foil" : ""}, Gewinn-Schätzung ${eur(cand.p)}${ov(cand)})${k === "ca" ? " – Cardmarket zieht schon an" : k === "gn" ? " – gute Nachzieh-Chance" : ""}`, ...(k ? rs(k) : {ok: false, q: ""})});
     } else {
       const us = byN([...(D.log || []).filter(e => e.d >= c7), ...(D.week || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
       if (us) sig.push({ty: "us", t: `US-Spike ${pcTxt(us.ch)}${us.d ? " am " + dmy(us.d) : " in 7 Tagen"}${us.f ? " (Foil)" : ""}${ov(us)}`, ok: false, q: ""});
@@ -831,17 +831,17 @@ function lookData(S = LK) {   // S: Zustand einer Karte (Prüf-Seite = LK, Liste
     const cm = byN([...(D.cmlog || []).filter(e => e.d >= c7), ...(D.cmweek || [])]).sort((a, b) => (b.ch || 0) - (a.ch || 0))[0];
     if (cm) sig.push({ty: "cm", t: `Cardmarket-Spike ${pcTxt(cm.ch)}${cm.d ? " am " + dmy(cm.d) : " in 7 Tagen"}${cm.f ? " (Foil)" : ""}${ov(cm)}`, ok: false, q: ""});
     const rg = (D.rg || []).find(e => e.o === c.oracle_id);
-    if (rg) sig.push({ty: rg.l === "r" ? "rgf" : "rg", t: `Reprint-Lücke: ${rg.set} für ${eur(rg.eur)} statt im Mittel ${eur(rg.ol)} für ältere Drucke${(rg.fl || []).includes("pc") ? " (Precon-Nachdruck, ungetestet)" : ""}`, ...rs("rg"), ok: !!R.rg?.ok && !!rg.safe && !(rg.fl || []).includes("pc")});
+    if (rg) sig.push({ty: rg.l === "r" ? "rgf" : "rg", same: rg.id === c.id && !foil, t: `Reprint-Lücke: ${rg.set} für ${eur(rg.eur)} statt im Mittel ${eur(rg.ol)} für ältere Drucke${(rg.fl || []).includes("pc") ? " (Precon-Nachdruck, ungetestet)" : ""}`, ...rs("rg"), ok: !!R.rg?.ok && !!rg.safe && !(rg.fl || []).includes("pc")});
     const sr = (D.sr || []).find(e => e.o === c.oracle_id && !e.up);
-    if (sr) sig.push({ty: "sr", t: `Spoiler-Radar: ${sr.set} bringt ${sr.nn} neue ${sr.th}-Karten, diese ist seitdem kaum gestiegen`, ...rs("sr")});
+    if (sr) sig.push({ty: "sr", same: true, t: `Spoiler-Radar: ${sr.set} bringt ${sr.nn} neue ${sr.th}-Karten, diese ist seitdem kaum gestiegen`, ...rs("sr")});
     const dl = (DL?.items || []).filter(e => front(e.n) === fr).sort((a, b) => (b.id === c.id) - (a.id === c.id))[0];
-    if (dl) sig.push({ty: "dl", t: `Dauerläufer: Cardmarket steigt seit 90 Tagen stetig (${pcTxt(dl.ch)}${dl.f ? ", Foil" : ""}${ov(dl)})`, ...rs("dl")});
+    if (dl) sig.push({ty: "dl", same: dl.id === c.id && !!dl.f === !!foil, t: `Dauerläufer: Cardmarket steigt seit 90 Tagen stetig (${pcTxt(dl.ch)}${dl.f ? ", Foil" : ""}${ov(dl)})`, ...rs("dl")});
     const tn = byN(D.tnl)[0];
     if (tn) sig.push({ty: "tn", t: "Turnier: Spielrate steigt (" + (tn.tn || []).map(x => `${x.f} ${x.old == null ? "neu" : String(x.old).replace(".", ",")} → ${String(x.now).replace(".", ",")} %`).join(", ") + ")", ok: false, q: ""});
     const yt = byN(D.ytl)[0];
     if (yt) sig.push({ty: "yt", t: `YouTube: in ${yt.yt} Video(s) der letzten 7 Tage erwähnt`, ok: false, q: ""});
     const top = byN(D.top?.items)[0];
-    if (top) sig.unshift({ty: "top", t: "Top-Kaufidee: " + top.why, ...rs(top.rk_)});
+    if (top) sig.unshift({ty: "top", same: top.id === c.id, t: "Top-Kaufidee: " + top.why, ...rs(top.rk_)});
   }
   const tnr = TNR?.r?.[fr] || null;
   return {c, foil, today, fx, st, trend, usdV, usE, L, a7, a30, c30, c90, max90, weeks, u30, u90, ref, cmRefV, ch30, ch90,
@@ -1249,7 +1249,7 @@ function lsDir(x) {
   if (x.ch30 != null && x.ch30 >= 0.05 && (x.ch90 == null || x.ch90 > 0)) up.push(`Cardmarket ${pcTxt(x.ch30)} in 30 Tagen${x.ch90 != null ? ` und ${pcTxt(x.ch90)} in 90 Tagen` : ""}`);
   if (x.usE && x.cmRefV && x.usE >= x.cmRefV * 1.3) up.push(`US-Preis ${pcTxt(x.usE / x.cmRefV - 1)} über Cardmarket`);
   const SN = {cand: "Kandidat", rg: "Reprint-Lücke (neuer Druck stabil/steigend)", sr: "Spoiler-Radar (noch nicht gestiegen)", dl: "Dauerläufer", top: "Top-Kaufidee"};
-  const s = [...new Set(x.sig.filter(z => SN[z.ty]).map(z => SN[z.ty]))];
+  const s = [...new Set(x.sig.filter(z => SN[z.ty] && z.same).map(z => SN[z.ty]))];   // nur Signale genau dieser Version
   if (s.length) up.push("im Tool: " + s.join(", "));
   if (up.length) return {d: "up", w: up.join("; ")};
   if (x.ch30 != null) return {d: "flat", w: `Cardmarket ${pcTxt(x.ch30)} in 30 Tagen, kein Nachdruck angekündigt`};
