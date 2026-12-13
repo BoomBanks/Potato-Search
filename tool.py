@@ -500,6 +500,9 @@ def iter_cards(path):
                     yield json.loads(line)
 
 
+SETNAMES = {}   # Set-Kürzel -> Set-Name (für die Listen-Prüfung, site/names.json)
+
+
 def parse(path, today=None):
     """Liest alle Karten. Zusätzlich (für den Spoiler-Radar): Regeltext/Typen aller Karten (oinfo)
     und die Karten neuer bzw. noch nicht erschienener Sets (spoil)."""
@@ -510,6 +513,8 @@ def parse(path, today=None):
         for c in iter_cards(path):
             if c.get("lang") == "en" and not c.get("digital") and c.get("oracle_id") and c.get("set_type") not in SR_SKIP_TYPES:
                 o, rd0 = c["oracle_id"], c.get("released_at") or "9999"
+                if c.get("set") and c.get("set_type") not in ("promo", "memorabilia", "token"):
+                    SETNAMES.setdefault(c["set"], c.get("set_name") or "")
                 if o not in oinfo:
                     faces = c.get("card_faces") or [c]
                     txt = "\n".join(f.get("oracle_text") or "" for f in faces) or c.get("oracle_text") or ""
@@ -1108,12 +1113,26 @@ def save_look(look_ids, look_mj, cards, guide, today):
           f"({len(look_mj)} mit Verlauf), {round(size / 1e6, 2)} MB in 16 Dateien, Turnier-Spielraten {len(rates)} Karten")
 
 
+def save_names(oinfo, today):
+    """site/names.json: alle englischen Kartennamen + Set-Namen, damit die Listen-Prüfung im Browser
+    Kartennamen in beliebigem Text (Cardmarket-Seite, Bestell-E-Mail) erkennen kann."""
+    try:
+        names = sorted({v[4] for v in oinfo.values() if v[4]})
+        sets = sorted([k, v] for k, v in SETNAMES.items() if v)
+        save(f"{SITE}/names.json", {"d": today, "n": names, "s": sets})
+        print(f"Listen-Prüfung: {len(names)} Kartennamen, {len(sets)} Sets, "
+              f"{round(os.path.getsize(f'{SITE}/names.json') / 1e6, 2)} MB")
+    except Exception as ex:   # darf das restliche Tool nie stoppen
+        print("names.json übersprungen:", ex)
+
+
 def main():
     today = os.environ.get("TODAY") or dt.date.today().isoformat()
     fx = get_fx()
     path = os.environ.get("BULK_FILE") or download_bulk()
     cards, snap, by_oracle, meta, oinfo, spoil = parse(path, today)
     print(f"{len(snap)} Karten eingelesen, Kurs 1 USD = {fx} EUR")
+    save_names(oinfo, today)
 
     guide = cm_guide()
     hist = load(f"{STORE}/history.json.gz", {})
