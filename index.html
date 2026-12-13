@@ -754,6 +754,7 @@ async function lookOpen(name, id, foil, opt = {}) {
     LK.foil = !fin.includes("nonfoil") ? true : !fin.some(f => f === "foil" || f === "etched") ? false : !!foil;
     await Promise.all([lookShard(pick.id), lookAux()]);
     if (opt.buy != null) LK.buy = opt.buy;
+    if (opt.n) LK.n = opt.n;   // aus der Liste: gleiche Bestellgröße wie dort
   } catch (ex) {
     LK.prints = []; LK.id = null;
     LK.err = ex.message === "Karte nicht gefunden" ? "Karte nicht gefunden." : "Scryfall ist gerade nicht erreichbar – bitte gleich nochmal versuchen.";
@@ -1422,7 +1423,7 @@ function lsOpen(i) {
   const r = LS.res[i];
   if (!r) return;
   LS.scroll = scrollY;
-  lookOpen(r.name, r.id, r.foil, {from: "list", buy: r.fromTxt ? r.buy : null});
+  lookOpen(r.name, r.id, r.foil, {from: "list", buy: r.fromTxt ? r.buy : null, n: LS.n || LS.res.reduce((a, x) => a + (x.q || 1), 0)});
 }
 document.addEventListener("click", ev => {   // ganze Ergebnis-Karte antippen = volle Prüf-Seite
   if (ev.target.closest("button, a, input, label, select")) return;
